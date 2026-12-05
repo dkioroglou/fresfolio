@@ -1423,7 +1423,7 @@ class AiUtils(ProjectsUtils):
             return Failure(message=f"Cannot read file '{file_path.name}' in prompt")
         return Failure(message=f"Unsupported file type '{file_extension}' in prompt")
 
-    def expand_user_prompt(self, projectID:str, user_prompt:str) -> Success[dict] | Failure:
+    def expand_user_prompt(self, projectID:str, user_prompt:str, resolve_stdout:bool=True) -> Success[dict] | Failure:
         prompt_lines = user_prompt.split("\n")
         expanded_prompt = []
         to_stdout = None
@@ -1458,10 +1458,25 @@ class AiUtils(ProjectsUtils):
                             if not appended.ok:
                                 return appended
                 elif line.startswith("@stdout"):
-                    stdout_path = line.split(":", 1)[1].strip()
+                    if not resolve_stdout:
+                        # Prompts of previous chat sections must not redirect the new response.
+                        continue
+                    stdout_raw_path = line.split(":", 1)[1].strip()
+                    if not stdout_raw_path:
+                        return Failure(message="No path given for @stdout")
+
+                    # Same rule as @file: a path that is not absolute is relative to the project.
+                    stdout_full_path = Path(stdout_raw_path).expanduser()
+                    if not stdout_full_path.is_absolute():
+                        projectDir, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
+                        stdout_full_path = Path(projectDir).joinpath(stdout_full_path)
+
                     # Note: the stdout file could not exist, thus test the parent path for existence.
-                    if Path(stdout_path).parent.exists():
-                        to_stdout = stdout_path
+                    if not stdout_full_path.parent.is_dir():
+                        return Failure(message="The directory of the @stdout file does not exist")
+                    if stdout_full_path.is_dir():
+                        return Failure(message="The @stdout path is a directory, not a file")
+                    to_stdout = str(stdout_full_path)
                 elif line.startswith("@file"):
                     file_raw_path = line.split(":", 1)[1].strip()
 
@@ -1495,12 +1510,12 @@ class AiUtils(ProjectsUtils):
         if chatSections:
             for section in chatSections:
                 try:
-                    previous_user_prompt, ai_response = section.split("## Response")
+                    previous_user_prompt, ai_response = section.split("## Response", 1)
                 except ValueError:
                     tools.log_traceback()
                     return Failure(message="Cannot parse a previous chat section")
 
-                expandedResult = self.expand_user_prompt(projectID, previous_user_prompt)
+                expandedResult = self.expand_user_prompt(projectID, previous_user_prompt, resolve_stdout=False)
                 if not expandedResult.ok:
                     return expandedResult
                 user_prompt = expandedResult.data["expanded_prompt"]

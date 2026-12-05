@@ -13,8 +13,15 @@ import requests
 from datetime import datetime
 import json
 import mimetypes
+import os
 
-_cancel_event = threading.Event()
+_ai_requests_lock = threading.Lock()
+_active_ai_cancel_events = set()
+
+AI_API_URL = "https://router.requesty.ai/v1/chat/completions"
+AI_CONNECT_TIMEOUT = 30   # seconds allowed to establish the connection
+AI_READ_TIMEOUT = 600     # max seconds of silence between two chunks of the stream
+AI_MAX_ATTEMPTS = 3       # total attempts when a failure looks transient
 
 T = TypeVar("T")
 
@@ -356,14 +363,187 @@ def run_and_log(
     t.start()
     return proc, t
 
+def write_text_file_atomically(file_path, content: str) -> None:
+    """
+    Writes content to a temporary file next to file_path and then swaps it in,
+    so file_path holds either its previous content or the complete new content.
+    """
+    file_path = Path(file_path)
+    tmp_path = file_path.with_name(f".{file_path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        with open(tmp_path, 'w', encoding='utf-8') as outf:
+            outf.write(content)
+            outf.flush()
+            os.fsync(outf.fileno())
+        os.replace(tmp_path, file_path)
+    except Exception:
+        with contextlib.suppress(OSError):
+            tmp_path.unlink()
+        raise
+
+def _ai_result(status_code: int, text: str = "", error: str | None = None, retryable: bool = False,
+               truncated: bool = False, retry_after: float | None = None) -> dict:
+    return {
+        'status_code': status_code,
+        'text': text,
+        'error': error,
+        'retryable': retryable,
+        'truncated': truncated,
+        'retry_after': retry_after,
+    }
+
+def _ai_status_is_retryable(status) -> bool:
+    try:
+        status = int(status)
+    except (TypeError, ValueError):
+        return True  # unknown error code (e.g. "overloaded"): assume it is transient
+    return status in (408, 409, 425, 429) or status >= 500
+
+def _parse_retry_after(value) -> float | None:
+    try:
+        return max(0.0, min(float(value), 60.0))
+    except (TypeError, ValueError):
+        return None
+
+def _extract_ai_error(response) -> str:
+    """Best effort extraction of a short error message from a non-200 provider response."""
+    message = ""
+    try:
+        body = response.json()
+        error = body.get("error") if isinstance(body, dict) else None
+        if isinstance(error, dict):
+            message = str(error.get("message") or "")
+        elif error:
+            message = str(error)
+    except Exception:
+        message = ""
+    if not message:
+        try:
+            message = (response.text or "").strip()
+        except Exception:
+            message = ""
+    if message:
+        return f"AI provider error {response.status_code}: {message[:300]}"
+    return f"AI provider error {response.status_code}"
+
+def _stream_ai_completion(headers: dict, payload: dict, cancel_event: threading.Event) -> dict:
+    """
+    Makes one attempt to get a complete response from the AI provider.
+    Status 200 is returned only if the provider signalled that the model finished.
+    """
+    text_parts = []
+    finish_reason = None
+    done_seen = False
+    response = None
+    try:
+        response = requests.post(
+            AI_API_URL,
+            headers=headers,
+            json=payload,
+            stream=True,
+            timeout=(AI_CONNECT_TIMEOUT, AI_READ_TIMEOUT)
+        )
+
+        if response.status_code != 200:
+            return _ai_result(
+                response.status_code,
+                error=_extract_ai_error(response),
+                retryable=_ai_status_is_retryable(response.status_code),
+                retry_after=_parse_retry_after(response.headers.get("Retry-After"))
+            )
+
+        # NOTE: lines are read as bytes and decoded here as UTF-8. Letting requests decode them
+        # can pick the wrong charset, which garbles text and can break chunks apart.
+        for raw_line in response.iter_lines():
+            if cancel_event.is_set():
+                return _ai_result(499)
+
+            if not raw_line:
+                continue
+
+            line = raw_line.decode("utf-8", errors="replace")
+            if not line.startswith("data:"):
+                continue  # SSE comments / keep-alive lines
+
+            chunk = line[len("data:"):].strip()
+            if not chunk:
+                continue
+            if chunk == "[DONE]":
+                done_seen = True
+                break
+
+            try:
+                event = json.loads(chunk)
+            except json.JSONDecodeError:
+                return _ai_result(502, error="Received a corrupted chunk from the AI provider", retryable=True)
+
+            if not isinstance(event, dict):
+                continue
+
+            error = event.get("error")
+            if error:
+                if isinstance(error, dict):
+                    message = str(error.get("message") or error)
+                    code = error.get("code")
+                else:
+                    message, code = str(error), None
+                return _ai_result(
+                    502,
+                    error=f"AI provider error: {message[:300]}",
+                    retryable=_ai_status_is_retryable(code)
+                )
+
+            choices = event.get("choices")
+            if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+                continue  # e.g. the trailing usage-only chunk
+            choice = choices[0]
+            delta = choice.get("delta")
+            content = delta.get("content") if isinstance(delta, dict) else None
+            if isinstance(content, str) and content:
+                text_parts.append(content)
+            if choice.get("finish_reason"):
+                finish_reason = choice["finish_reason"]
+
+    except requests.exceptions.RequestException:
+        if cancel_event.is_set():
+            return _ai_result(499)
+        if finish_reason is None:
+            log_traceback()
+            return _ai_result(504, error="Connection to the AI provider was lost or timed out", retryable=True)
+        # The model had already finished: losing the connection while waiting
+        # for the trailing [DONE] marker does not affect the response.
+    finally:
+        if response is not None:
+            response.close()
+
+    text = "".join(text_parts)
+    if finish_reason is None and not done_seen:
+        return _ai_result(502, error="AI response stream ended before the model finished", retryable=True)
+    if finish_reason == "error":
+        return _ai_result(502, error="AI provider reported an error while generating the response", retryable=True)
+    if finish_reason == "content_filter":
+        return _ai_result(400, error="AI response was blocked by the provider's content filter")
+    if not text.strip():
+        return _ai_result(502, error="Model returned an empty response", retryable=(finish_reason != "length"))
+    return _ai_result(200, text=text, truncated=(finish_reason == "length"))
+
 def cancel_current_ai_response():
-    _cancel_event.set()
+    with _ai_requests_lock:
+        for cancel_event in _active_ai_cancel_events:
+            cancel_event.set()
 
 def get_ai_response(ai_model: str, conversation_history: list) -> dict:
-    _cancel_event.clear()
+    """
+    Returns a dict with the keys 'status_code', 'text', 'error' and 'truncated'.
+    - status_code 200: 'text' holds the response. 'truncated' is True if the model
+      stopped because it reached its output limit.
+    - status_code 499: the request was cancelled by the user.
+    - any other status_code: the request failed and 'error' describes why.
+    """
 
     api_key = get_app_setting('ai_api_key')
-    url = "https://router.requesty.ai/v1/chat/completions"
+    if not api_key:
+        return _ai_result(401, error="AI API key is not set")
     headers = {
         "Content-Type": "application/json",
         "Authorization": f"Bearer {api_key}"
@@ -395,44 +575,26 @@ def get_ai_response(ai_model: str, conversation_history: list) -> dict:
         "stream": True,
     }
 
-    text_parts = []
-    response = None
+    cancel_event = threading.Event()
+    with _ai_requests_lock:
+        _active_ai_cancel_events.add(cancel_event)
     try:
-        response = requests.post(url, headers=headers, json=payload, stream=True)
-
-        if response.status_code != 200:
-            print(response.text)
-            return {'status_code': response.status_code, 'text': ""}
-
-        for line in response.iter_lines(decode_unicode=True):
-            if _cancel_event.is_set():
-                response.close()
-                return {'status_code': 499, 'text': ""}
-
-            if not line or not line.startswith("data: "):
-                continue
-
-            chunk = line[len("data: "):]
-            if chunk.strip() == "[DONE]":
+        result = _ai_result(502, error="Model could not respond")
+        for attempt in range(1, AI_MAX_ATTEMPTS + 1):
+            result = _stream_ai_completion(headers, payload, cancel_event)
+            if result['status_code'] in (200, 499) or not result['retryable']:
                 break
-
-            try:
-                event = json.loads(chunk)
-                delta = event['choices'][0]['delta'].get('content')
-                if delta:
-                    text_parts.append(delta)
-            except (json.JSONDecodeError, KeyError, IndexError):
-                continue
-
-        return {'status_code': 200, 'text': ''.join(text_parts)}
-
-    except requests.exceptions.RequestException as e:
-        log_traceback()
-        print(f"\nAn error occurred: {e}")
-        return {'status_code': 400, 'text': ""}
+            print(f"AI request attempt {attempt}/{AI_MAX_ATTEMPTS} failed: {result['error']}")
+            if attempt == AI_MAX_ATTEMPTS:
+                break
+            delay = result['retry_after'] or min(2 ** attempt, 30)
+            # Wait before the next attempt, but stop waiting at once if the user cancels.
+            if cancel_event.wait(delay):
+                return _ai_result(499)
+        return result
     finally:
-        if response is not None:
-            response.close()
+        with _ai_requests_lock:
+            _active_ai_cancel_events.discard(cancel_event)
 
 def is_flat_file(file_full_path:Path) -> bool:
     mime_type, _ = mimetypes.guess_type(str(file_full_path))

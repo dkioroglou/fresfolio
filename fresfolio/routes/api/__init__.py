@@ -1083,27 +1083,22 @@ def api_submit_prompt_to_ai():
     except Exception:
         return "Failed to parse request data", 400
 
-    if oneShotPromptsFlag:
-        to_stdout, chat_history = itemgetter("to_stdout", "chat_history")(AIUTL.create_chat_history(projectID, new_user_prompt, chatSections=[]).data)
-    else:
-        try:
-            projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
-            chatSections = AIUTL.get_chat_sections_content(projectID)
-        except Exception:
-            tools.log_traceback()
-            return 'Failed to get chat sections', 400
+    try:
+        chatSections = []
+        if not oneShotPromptsFlag:
+            sectionsResult = AIUTL.get_chat_sections_content(projectID)
+            if not sectionsResult.ok:
+                return sectionsResult.message, 400
+            chatSections = sectionsResult.data
 
-        try:
-            to_stdout, chat_history = itemgetter("to_stdout", "chat_history")(AIUTL.create_chat_history(projectID, new_user_prompt, chatSections))
-        except ValueError:
-            tools.log_traceback()
-            return "Wrong ID or path in prompt", 400
-        except SyntaxError :
-            tools.log_traceback()
-            return "A section content is missing ais or aie", 400
-        except Exception:
-            tools.log_traceback()
-            return 'Failed to parse user prompt', 400
+        historyResult = AIUTL.create_chat_history(projectID, new_user_prompt, chatSections)
+        if not historyResult.ok:
+            return historyResult.message, 400
+        to_stdout = historyResult.data["to_stdout"]
+        chat_history = historyResult.data["chat_history"]
+    except Exception:
+        tools.log_traceback()
+        return 'Failed to parse user prompt', 400
 
     try:
         response = tools.get_ai_response(ai_model, chat_history)
@@ -1116,37 +1111,53 @@ def api_submit_prompt_to_ai():
         return "", 200
 
     if response['status_code'] != 200:
-        return "Model could not respond", 400
+        return response.get('error') or "Model could not respond", 400
 
+    # The stdout file only ever receives a complete response. An incomplete response, or one
+    # that cannot be written to the file, is stored as a chat section with a warning instead,
+    # so that it is neither lost nor mistaken for a complete one.
+    response_text = response['text']
+    response_note = ""
     if to_stdout is not None:
-        try:
-            with open(to_stdout, 'w') as outf:
-                print(response['text'], file=outf)
-        except Exception:
-            return "Failed to write response to stdout", 400
-        return jsonify({"to_stdout":True, "sectionData": ""}), 200
+        if response.get('truncated'):
+            response_note = f"WARNING: the model reached its output limit, so this response is incomplete and was not written to '{to_stdout}'."
+        else:
+            try:
+                tools.write_text_file_atomically(to_stdout, response_text + "\n")
+            except Exception:
+                tools.log_traceback()
+                response_note = f"WARNING: this response could not be written to '{to_stdout}', so it was stored here instead."
+            else:
+                return jsonify({"to_stdout":True, "sectionData": ""}), 200
+    elif response.get('truncated'):
+        response_note = "WARNING: the model reached its output limit, so this response is incomplete."
+    if response_note:
+        response_text = f"{response_note}\n\n{response_text}"
 
     if oneShotPromptsFlag:
         _ = PUTL.remove_tag_from_sections_ok(projectID, 'ai-chat').data
 
     today = datetime.today().strftime('%Y-%m-%d')
     new_section_title = f"{ai_model} response on {today}"
-    new_section_content = f"{new_user_prompt}\n\n## Response\n\n{response['text']}"
+    new_section_content = f"{new_user_prompt}\n\n## Response\n\n{response_text}"
     tags = ['ai-chat']
 
     try:
-        new_section_id =  PUTL.insert_section_in_db(projectID, new_section_title, new_section_content, tags).data
+        inserted = PUTL.insert_section_in_db(projectID, new_section_title, new_section_content, tags)
     except Exception:
         tools.log_traceback()
         return "Failed to store model response", 400
+    if not inserted.ok:
+        return inserted.message, 400
 
-    section = {}
     try:
-        section = PUTL.get_section_content_rendered(projectID, new_section_id).data
+        rendered = PUTL.get_section_content_rendered(projectID, inserted.data)
     except Exception:
         tools.log_traceback()
         return "Failed to render model response", 400
-    return jsonify({"to_stdout":False, "sectionData": section}), 200
+    if not rendered.ok:
+        return "Failed to render model response", 400
+    return jsonify({"to_stdout":False, "sectionData": rendered.data}), 200
 
 @apiroutes.route('/api/get-ai-models', methods=['POST'])
 def api_get_ai_models():
