@@ -1,13 +1,9 @@
-@import "https://fonts.googleapis.com/css?family=Poppins:300,400,500,600,700";
-@import url('https://fonts.googleapis.com/css2?family=Roboto&display=swap');
-@import url('https://fonts.googleapis.com/css2?family=Roboto:wght@300&display=swap');
-@import url('https://fonts.googleapis.com/css2?family=Roboto+Mono&display=swap');
-@import url('https://fonts.googleapis.com/css2?family=Roboto+Mono:wght@300&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&family=Roboto:wght@300;400;500;700&family=Roboto+Mono:wght@300;400&family=JetBrains+Mono:wght@400;500;600&display=swap');
 
 :root {
   --q-primary: #6c897e !important;
   --q-secondary: #6c897e !important;
-  --q-negative #b65466 !important;
+  --q-negative: #b65466 !important;
   --q-info: #5c777e !important;
   --q-warning: #c55858 !important;
   --app-background-color-1: #d5d3cd;
@@ -24,12 +20,20 @@
   --app-card-background-color: #e3e0d9;
   --app-card-text-color: #4f4f4f;
   --app-link-color: #2ea790;
+  --app-border-color: rgba(0, 0, 0, 0.10);
+  --app-hover-color: rgba(0, 0, 0, 0.05);
+  --app-shadow-color: rgba(30, 40, 45, 0.14);
+  --app-scrollbar-thumb: rgba(66, 90, 99, 0.35);
+  --app-scrollbar-thumb-hover: rgba(66, 90, 99, 0.6);
+  --app-table-header-color: #4a6369;
+  --app-code-inline-bg: rgba(66, 90, 99, 0.12);
+  --app-radius: 10px;
 }
 
 body.body--dark {
   --q-primary: #425E65 !important;
   --q-secondary: #425E65 !important;
-  --q-negative #b65466 !important;
+  --q-negative: #b65466 !important;
   --q-info: #425E65 !important;
   --q-warning: #c55858 !important;
   --app-background-color-1: #1A192E;
@@ -46,7 +50,13 @@ body.body--dark {
   --app-card-background-color: #e3e0d9;
   --app-card-text-color: #4f4f4f;
   --app-link-color: #2ea790;
-
+  --app-border-color: rgba(255, 255, 255, 0.08);
+  --app-hover-color: rgba(255, 255, 255, 0.05);
+  --app-shadow-color: rgba(0, 0, 0, 0.45);
+  --app-scrollbar-thumb: rgba(255, 255, 255, 0.15);
+  --app-scrollbar-thumb-hover: rgba(255, 255, 255, 0.30);
+  --app-table-header-color: #2f454b;
+  --app-code-inline-bg: rgba(255, 255, 255, 0.08);
 }
 
 .app-bg-color-1{
@@ -91,25 +101,29 @@ body.body--dark {
 
 .app-page-container-color {
     background-color: var(--app-background-color-1);
-}
-
-.q-icon {
-    color: #e3e3e3 !important;
+    transition: background-color 0.25s ease;
 }
 
 #app-code-inline {
-  font-family: monospace !important;
-  font-weight: 550;
+  font-family: 'JetBrains Mono', 'Roboto Mono', monospace !important;
+  font-size: 0.88em;
+  font-weight: 500;
+  padding: 0.1em 0.4em;
+  border-radius: 4px;
+  background-color: var(--app-code-inline-bg);
 }
 
 body {
     font-family: 'Roboto', sans-serif !important;
     font-size: 1.07em !important;
-    background-color: var(--app-page-background-color-1);
+    background-color: var(--app-background-color-1);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
 }
 
 h1, .h1 {
-    line-height: 1rem !important;
+    line-height: 1.3 !important;
     font-size: 2.0em !important;
     font-weight: 400 !important;
     color: var(--app-text-color-2);
@@ -119,7 +133,7 @@ h1, .h1 {
 
 
 h2, .h2 {
-    line-height: 1rem !important;
+    line-height: 1.3 !important;
     font-size: 1.5em !important;
     font-weight: 400 !important;
     color: var(--app-text-color-2);
@@ -127,7 +141,7 @@ h2, .h2 {
 }
 
 h3, .h3 {
-    line-height: 1rem !important;
+    line-height: 1.3 !important;
     font-size: 1.2em !important;
     font-weight: 400 !important;
     color: var(--app-text-color-2);
@@ -154,7 +168,7 @@ ul li::marker {
   }
 
 body.body--dark ul li::marker {
-    color: var(--app-text-color-muted); /* Set bullet color */
+    color: var(--app-text-color-3); /* Set bullet color */
   }
 
 b {
@@ -170,8 +184,10 @@ a {
 }
 
 blockquote {
-    padding-left: 1em;
-    border-left: 0.5ex solid #c56e6e;
+    padding: 0.5em 1em;
+    border-left: 4px solid #c56e6e;
+    border-radius: 0 6px 6px 0;
+    background-color: var(--app-hover-color);
     font-size: 1em;
     text-align: justify;
     text-justify: inter-word;
@@ -179,33 +195,38 @@ blockquote {
     left: -15px;
 }
 
-thead tr:first-child th{
- background-color: #101d2e;
-}
-    /* bg color is important for th; just specify one */
-
-thead tr th{
+thead tr th {
     position: sticky;
     z-index: 1;
 }
 
+/* bg color is important for sticky th */
 thead tr:first-child th {
     top: 0;
-
+    background-color: var(--app-table-header-color);
 }
 
 th, td {
   padding: 8px;
   text-align: left;
-  border-bottom: 1px solid var(--q-info);
-}
-
-tbody tr:nth-child(even) {
-  background-color: var(--q-info);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 th {
-  background-color: var(--q-info);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+tbody tr {
+  transition: background-color 0.15s ease;
+}
+
+tbody tr:nth-child(even) {
+  background-color: rgba(255, 255, 255, 0.04);
+}
+
+tbody tr:hover {
+  background-color: rgba(255, 255, 255, 0.08);
 }
 
 iframe {
@@ -214,20 +235,30 @@ iframe {
 
 .app-header-color {
     background-color: var(--app-background-color-2) !important;
+    box-shadow: 0 1px 0 var(--app-border-color), 0 2px 12px var(--app-shadow-color);
+    transition: background-color 0.25s ease;
 }
 
 .app-card-header {
-    font-size: 1.2em;
+    font-size: 1.15em;
+    font-weight: 500;
+    letter-spacing: 0.01em;
     color: var(--app-section-title-color) !important;
 }
 
 .app-card {
     background-color: var(--app-background-color-5) !important;
     color: var(--app-text-color-1) !important;
+    transition: background-color 0.25s ease, color 0.25s ease;
+}
+
+.app-project-list-hover-item {
+  border-radius: var(--app-radius);
+  transition: background-color 0.15s ease;
 }
 
 .app-project-list-hover-item:hover {
-  background-color: var(--app-background-color-4);
+  background-color: var(--app-hover-color);
 }
 
 .app-select-project-list {
@@ -236,27 +267,8 @@ iframe {
   width:60%
 }
 
-.app-select-project-list::-webkit-scrollbar {
-  width: 8px; /* Width of the scrollbar */
-}
-
-.app-select-project-list::-webkit-scrollbar-track {
-  background: #e0e0e0; /* Track color */
-  border-radius: 8px; /* Rounded track */
-}
-
-.app-select-project-list::-webkit-scrollbar-thumb {
-  background-color: #9fb0b6; /* Scrollbar thumb color */
-  border-radius: 8px; /* Rounded scrollbar */
-  border: 2px solid #e0e0e0; /* Adds space around the thumb */
-}
-
-.app-select-project-list::-webkit-scrollbar-thumb:hover {
-  background-color: var(--q-secondary); /* Darker color on hover */
-}
-
 .fade-enter-active {
-  transition: opacity 1s ease;
+  transition: opacity 0.35s ease;
 }
 .fade-leave-active {
   transition: opacity 0s ease;
@@ -275,11 +287,11 @@ iframe {
 .app-spinner-text {
   margin-top: 10px;
   font-size: 1rem;
-  color: #666; /* You can adjust color and style as desired */
+  color: var(--app-text-color-3);
 }
 
 .app-section-editor {
-  background-color: var(--app-page-background-color) !important;
+  background-color: var(--app-background-color-5) !important;
   min-height: 400px;
 }
 
@@ -335,7 +347,7 @@ iframe {
 
 body.body--dark .app-note-blue {
   background: linear-gradient(120deg, rgba(51, 83, 199, 0.24), rgba(19, 33, 66, 0.55));
-  color: var(--app-main-text-color);
+  color: var(--app-text-color-1);
   border-color: rgba(94, 132, 255, 0.38);
   box-shadow: 0 0 30px rgba(51, 83, 199, 0.22);
 }
@@ -350,7 +362,7 @@ body.body--dark .app-note-blue {
 
 body.body--dark .app-note-red {
   background: linear-gradient(120deg, rgba(211, 60, 57, 0.22), rgba(46, 20, 26, 0.58));
-  color: var(--app-main-text-color);
+  color: var(--app-text-color-1);
   border-color: rgba(224, 87, 107, 0.42);
   box-shadow: 0 0 30px rgba(211, 60, 57, 0.20);
 }
@@ -365,7 +377,7 @@ body.body--dark .app-note-red {
 
 body.body--dark .app-note-green {
   background: linear-gradient(120deg, rgba(57, 211, 85, 0.16), rgba(16, 40, 32, 0.58));
-  color: var(--app-main-text-color);
+  color: var(--app-text-color-1);
   border-color: rgba(63, 224, 160, 0.36);
   box-shadow: 0 0 30px rgba(57, 211, 133, 0.18);
 }
@@ -384,6 +396,8 @@ body.body--dark .app-note-green {
 
 .app-section-fold {
     background-color: var(--q-info);
+    border-radius: 8px;
+    overflow: hidden;
     color: #e3e3e3; 
 }
 
@@ -650,7 +664,8 @@ body.body--dark .app-note-green {
 }
 
 .prompt-box {
-  border: 1px solid #dcdcdc;
+  border: 1px solid var(--app-border-color);
+  background-color: var(--app-background-color-5);
   border-radius: 16px;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
   transition: box-shadow 0.2s ease, border-color 0.2s ease;
@@ -658,10 +673,10 @@ body.body--dark .app-note-green {
 
 .prompt-box:focus-within {
   border-color: var(--q-primary);
-  box-shadow: 0 1px 8px rgba(25, 118, 210, 0.2);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--q-primary) 25%, transparent);
 }
 
-.prompt-input :deep(textarea) {
+.prompt-input textarea {
   padding-right: 8px;
   line-height: 1.5;
 }
@@ -719,7 +734,7 @@ body.body--dark .app-note-green {
 }
 .stepper-arrow {
   font-size: 16px;
-  color: var(--q-primary, #1976d2);
+  color: rgba(255, 255, 255, 0.85);
 }
 .stepper-arrow:hover {
   opacity: 0.7;
@@ -736,7 +751,7 @@ regular-table * {
 }
 
 .vendor-group {
-    border: 1px solid rgba(0, 0, 0, 0.08);
+    border: 1px solid var(--app-border-color);
     border-radius: 8px;
     overflow: hidden;
 }
@@ -751,7 +766,8 @@ regular-table * {
 }
 
 .model-item:hover {
-    border-color: rgba(0, 0, 0, 0.08);
+    border-color: var(--app-border-color);
+    background-color: var(--app-hover-color);
 }
 
 
@@ -777,7 +793,6 @@ perspective-viewer#query {
   padding-top: 20px;
   border-radius: 8px 8px 0 0;
   overflow: clip;        /* like hidden, but can never be scrolled by focus */
-  z-index: 6000;
   transition: height 0.3s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
@@ -785,4 +800,94 @@ perspective-viewer#query {
   flex: 1;
   min-height: 0;         /* lets the flex child shrink to the available space */
   width: 100%;
+}
+
+/* ── Global polish ───────────────────────────────────────── */
+::selection {
+  background: color-mix(in srgb, var(--q-primary) 45%, transparent);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--app-scrollbar-thumb) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background-color: var(--app-scrollbar-thumb);
+  border-radius: 8px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--app-scrollbar-thumb-hover);
+}
+
+.app-logviewer-container {
+  scrollbar-color: #30363d #161b22;
+}
+
+/* Dark Quasar cards use the app surface instead of Quasar's #1d1d1d */
+body.body--dark .q-card--dark {
+  background: var(--app-background-color-5);
+}
+
+.q-dialog__inner > .q-card {
+  border-radius: 12px;
+  box-shadow: 0 16px 48px var(--app-shadow-color);
+}
+
+body.body--dark .q-dialog__inner > .q-card {
+  border: 1px solid var(--app-border-color);
+}
+
+.q-menu {
+  border-radius: 8px;
+  box-shadow: 0 8px 24px var(--app-shadow-color);
+}
+
+.q-tooltip {
+  font-size: 12px;
+  border-radius: 6px;
+}
+
+.q-drawer--right.q-drawer--on-top {
+  box-shadow: -12px 0 40px var(--app-shadow-color);
+}
+
+/* Section cards */
+.app-section-card {
+  border-radius: var(--app-radius);
+  overflow: hidden;
+  box-shadow: 0 1px 3px var(--app-shadow-color);
+  transition: box-shadow 0.2s ease;
+}
+
+.app-section-card:hover {
+  box-shadow: 0 6px 20px var(--app-shadow-color);
+}
+
+.app-expansion-icon {
+  color: var(--app-section-title-color);
+}
+
+/* Keep emphasis readable on coloured containers */
+.app-section-fold b,
+.app-section-fold i,
+.app-section-files b,
+.app-section-figures b,
+.process-card b {
+  color: inherit;
+}
+
+.app-process-list {
+  border-radius: var(--app-radius);
+  border: 1px solid var(--app-border-color);
 }

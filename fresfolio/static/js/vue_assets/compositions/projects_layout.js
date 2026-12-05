@@ -347,7 +347,7 @@ const ProjectsLayout = defineComponent({
                                     </q-list>
                                 </q-btn-dropdown>
 
-                                <q-item class="col" clickable @click="loadProject(JSON.id, JSON.name)">
+                                <q-item class="col app-project-list-hover-item" clickable @click="loadProject(JSON.id, JSON.name)">
                                     <q-item-section class="text-h6">
 
                                             <q-item-label class="app-main-text-color">{{JSON['name']}}</q-item-label>
@@ -416,7 +416,7 @@ const ProjectsLayout = defineComponent({
 
             <!-- SET PROJECT DESCRIPTION START -->
             <q-dialog v-model="showSetProjectDescriptionDialogFlag" persistent>
-                <q-card style="width: 700px; max-width: 80vw;background: #e6e6e6">
+                <q-card class="app-bg-color-5" style="width: 700px; max-width: 80vw;">
                     <q-card-section>
                         <div class="row items-start q-col-gutter-md">
                             <div class="text-h6 col-11">
@@ -454,7 +454,7 @@ const ProjectsLayout = defineComponent({
 
             <!-- SET PROJECT NAME DIALOG START -->
             <q-dialog v-model="showSetProjectNameDialogFlag" persistent>
-                <q-card style="width: 700px; max-width: 80vw;background: #e6e6e6">
+                <q-card class="app-bg-color-5" style="width: 700px; max-width: 80vw;">
                     <q-card-section>
                         <div class="row items-start q-col-gutter-md">
                             <div class="text-h6 col-11">

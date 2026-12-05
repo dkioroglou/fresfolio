@@ -1816,16 +1816,20 @@ const ProjectLayout = defineComponent({
             </div>
 
             <div v-if="processesList.length !== 0" class="bg-transparent">
-                <q-list v-for="(item, itemIDX) in processesList" :key="itemIDX">
+                <q-list separator class="app-process-list">
+                    <q-item v-for="(item, itemIDX) in processesList" :key="itemIDX">
+                        <q-item-section avatar>
+                            <q-spinner-dots color="primary" size="1.4em" />
+                        </q-item-section>
                         <q-item-section>
-                            <q-item-label class='text-white'>
+                            <q-item-label class="app-main-text-color">
                                 {{item}}
                             </q-item-label>
                         </q-item-section>
                     </q-item>
                 </q-list>
             </div>
-            <div v-else>
+            <div v-else class="app-main-text-color">
                 No process is currently running
             </div>
 
@@ -2010,7 +2014,7 @@ const ProjectLayout = defineComponent({
                             v-model="oneShotPrompts"
                             size="sm"
                             dense
-                            dark
+                            :dark="$q.dark.isActive"
                             label="One-shot prompts"
                             color="primary"
                             keep-color
@@ -2086,7 +2090,7 @@ const ProjectLayout = defineComponent({
                     type="textarea"
                     autogrow
                     dense
-                    dark
+                    :dark="$q.dark.isActive"
                     borderless
                     placeholder="User prompt..."
                     class="prompt-input"

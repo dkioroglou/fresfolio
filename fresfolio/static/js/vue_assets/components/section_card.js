@@ -780,8 +780,7 @@ const SectionCard = defineComponent({
             header-class="app-card-header"
             header-style="bg-negative"
             expand-icon-class="app-expansion-icon"
-            class="q-mb-sm app-bg-color-3"
-            style="border-radius: 10px;"
+            class="q-mb-sm app-bg-color-3 app-section-card"
             v-model="isExpanded"
             @click="handleExpansion"
         >

@@ -479,6 +479,7 @@ class PDFRenderer:
         crossref_regex = re.compile(r'\\ref{(.*?)}')
         return crossref_regex.sub(render_markup, text)
 
+    # Function of PDFRenderer
     def render_section_content(self) -> list:
         self._addNewContainer("normal", "normal")
         for line in self.lines:

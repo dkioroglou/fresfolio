@@ -864,7 +864,7 @@ const SectionContent = defineComponent({
                 <q-input
                     v-model="filterQuery"
                     placeholder="Filter layers..."
-                    dark
+                    :dark="$q.dark.isActive"
                     dense
                     clearable
                     debounce="200"
