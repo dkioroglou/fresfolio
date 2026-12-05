@@ -1084,7 +1084,7 @@ def api_submit_prompt_to_ai():
         return "Failed to parse request data", 400
 
     if oneShotPromptsFlag:
-        to_stdout, chat_history = itemgetter("to_stdout", "chat_history")(AIUTL.create_chat_history(projectID, new_user_prompt, chatSections=[]))
+        to_stdout, chat_history = itemgetter("to_stdout", "chat_history")(AIUTL.create_chat_history(projectID, new_user_prompt, chatSections=[]).data)
     else:
         try:
             projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
