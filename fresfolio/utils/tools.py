@@ -1,7 +1,8 @@
 from pathlib import Path
 import contextlib
 import sqlite3
-from typing import Union
+from typing import Union, Generic, Literal, TypeVar
+from dataclasses import dataclass
 import traceback
 import importlib.util
 import shutil
@@ -14,6 +15,20 @@ import json
 import mimetypes
 
 _cancel_event = threading.Event()
+
+T = TypeVar("T")
+
+@dataclass
+class Success(Generic[T]):
+    data: T
+    message: str | None = None
+    ok: Literal[True] = True
+
+@dataclass
+class Failure:
+    message: str
+    data: None = None
+    ok: Literal[False] = False
 
 if importlib.util.find_spec("omilayers") is not None:
     from omilayers import Omilayers

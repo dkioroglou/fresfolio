@@ -9,6 +9,7 @@ import re
 import secrets
 import pandas as pd
 from fresfolio.utils import tools
+from fresfolio.utils.tools import Success, Failure
 from operator import itemgetter
 import traceback
 
@@ -179,28 +180,31 @@ class ProjectsUtils:
     def __init__(self):
         self.projectsDir = tools.get_app_setting("projectsDir")
 
-    def get_projects(self) -> list:
-        with contextlib.closing(sqlite3.connect(APPDB)) as conn:
-            with contextlib.closing(conn.cursor()) as c:
-                query = "SELECT uuid,name,description,started FROM projects"
-                c.execute(query)
-                rows = c.fetchall()
-        if rows:
-            return [{"id":row[0], "name": row[1], "description":row[2], "started":row[3]} for row in rows]
-        return []
+    def get_projects(self) -> Success[list] | Failure:
+        try:
+            with contextlib.closing(sqlite3.connect(APPDB)) as conn:
+                with contextlib.closing(conn.cursor()) as c:
+                    query = "SELECT uuid,name,description,started FROM projects"
+                    c.execute(query)
+                    rows = c.fetchall()
+        except Exception:
+            tools.log_traceback()
+            return Failure(message="Cannot load projects.")
+        return Success(data=[{"id":row[0], "name": row[1], "description":row[2], "started":row[3]} for row in rows])
 
-    def project_exists(self, projectName:str) -> bool:
-        projectName = projectName
-        with contextlib.closing(sqlite3.connect(APPDB)) as conn:
-            with contextlib.closing(conn.cursor()) as c:
-                query = "SELECT 1 FROM projects WHERE name=(?) LIMIT 1"
-                c.execute(query, (projectName,))
-                row = c.fetchone()
-        if row:
-            return True
-        return False
+    def project_exists(self, projectName:str) -> Success[bool] | Failure:
+        try:
+            with contextlib.closing(sqlite3.connect(APPDB)) as conn:
+                with contextlib.closing(conn.cursor()) as c:
+                    query = "SELECT 1 FROM projects WHERE name=(?) LIMIT 1"
+                    c.execute(query, (projectName,))
+                    row = c.fetchone()
+        except Exception:
+            tools.log_traceback()
+            return Failure(message="Cannot check if project exists.")
+        return Success(data=row is not None)
 
-    def project_is_created(self, projectName:str, projectDescription:str) -> bool:
+    def project_is_created(self, projectName:str, projectDescription:str) -> Success[None] | Failure:
         today = datetime.today().strftime('%Y-%m-%d')
         projectDirectory = Path(self.projectsDir).joinpath(projectName)
         try:
@@ -208,7 +212,7 @@ class ProjectsUtils:
             projectDirectory.joinpath("sections").mkdir(exist_ok=False)
         except Exception:
             tools.log_traceback()
-            return False
+            return Failure(message="Error creating project.")
 
         projectDB = str(projectDirectory.joinpath("project.db"))
         try:
@@ -257,7 +261,7 @@ class ProjectsUtils:
             tools.log_traceback()
             if projectDirectory.exists():
                 shutil.rmtree(projectDirectory)
-            return False
+            return Failure(message="Error creating project.")
 
         try:
             with contextlib.closing(sqlite3.connect(APPDB)) as conn:
@@ -272,10 +276,10 @@ class ProjectsUtils:
             tools.log_traceback()
             if projectDirectory.exists():
                 shutil.rmtree(projectDirectory)
-            return False
-        return True
+            return Failure(message="Error creating project.")
+        return Success(data=None)
 
-    def project_is_imported(self, projectName:str, projectPath:str) -> bool:
+    def project_is_imported(self, projectName:str, projectPath:str) -> Success[None] | Failure:
         today = datetime.today().strftime('%Y-%m-%d')
         projectDescription = "Imported project. No available description."
         try:
@@ -289,10 +293,10 @@ class ProjectsUtils:
                     conn.commit()
         except Exception:
             tools.log_traceback()
-            return False
-        return True
+            return Failure(message="Cannot import project.")
+        return Success(data=None)
 
-    def project_path_is_set(self, projectName:str, projectPath:str) -> bool:
+    def project_path_is_set(self, projectName:str, projectPath:str) -> Success[None] | Failure:
         try:
             with contextlib.closing(sqlite3.connect(APPDB)) as conn:
                 with contextlib.closing(conn.cursor()) as c:
@@ -301,42 +305,55 @@ class ProjectsUtils:
                     conn.commit()
         except Exception: 
             tools.log_traceback()
-            return False
-        return True
+            return Failure(message="Cannot set project path.")
+        return Success(data=None)
 
-    def get_notebooks_for_project(self, projectID:str) -> list:
-        projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
-        with contextlib.closing(sqlite3.connect(projectDB)) as conn:
-            with contextlib.closing(conn.cursor()) as c:
-                query = "SELECT id, notebook, date from notebooks"
-                c.execute(query)
-                notebooks =  c.fetchall()
-        return notebooks
-
-    @staticmethod
-    def get_chapters_for_notebook_of_project(projectID:str, notebookID:int) -> list:
-        projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
-        with contextlib.closing(sqlite3.connect(projectDB)) as conn:
-            with contextlib.closing(conn.cursor()) as c:
-                query = "SELECT id,chapter,date FROM chapters WHERE notebookID=(?)"
-                c.execute(query, (notebookID,))
-                chapters = c.fetchall()
-        return chapters
+    def get_notebooks_for_project(self, projectID:str) -> Success[list] | Failure:
+        try:
+            projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
+            with contextlib.closing(sqlite3.connect(projectDB)) as conn:
+                with contextlib.closing(conn.cursor()) as c:
+                    query = "SELECT id, notebook, date from notebooks"
+                    c.execute(query)
+                    notebooks = c.fetchall()
+        except Exception:
+            tools.log_traceback()
+            return Failure(message="Cannot load notebooks.")
+        return Success(data=notebooks)
 
     @staticmethod
-    def get_chapters_ids_for_notebook(projectID:str, notebookID:int) -> list:
-        projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
-        with contextlib.closing(sqlite3.connect(projectDB)) as conn:
-            with contextlib.closing(conn.cursor()) as c:
-                query = "SELECT id FROM chapters WHERE notebookID=(?)"
-                c.execute(query, (notebookID,))
-                chapters = c.fetchall()
-        if not chapters:
-            return []
-        return [c[0] for c in chapters]
+    def get_chapters_for_notebook_of_project(projectID:str, notebookID:int) -> Success[list] | Failure:
+        try:
+            projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
+            with contextlib.closing(sqlite3.connect(projectDB)) as conn:
+                with contextlib.closing(conn.cursor()) as c:
+                    query = "SELECT id,chapter,date FROM chapters WHERE notebookID=(?)"
+                    c.execute(query, (notebookID,))
+                    chapters = c.fetchall()
+        except Exception:
+            tools.log_traceback()
+            return Failure(message="Cannot load chapters.")
+        return Success(data=chapters)
 
-    def get_notebooks_and_chapters_for_project(self, projectID:str) -> dict: 
-        notebooks = self.get_notebooks_for_project(projectID)
+    @staticmethod
+    def get_chapters_ids_for_notebook(projectID:str, notebookID:int) -> Success[list] | Failure:
+        try:
+            projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
+            with contextlib.closing(sqlite3.connect(projectDB)) as conn:
+                with contextlib.closing(conn.cursor()) as c:
+                    query = "SELECT id FROM chapters WHERE notebookID=(?)"
+                    c.execute(query, (notebookID,))
+                    chapters = c.fetchall()
+        except Exception:
+            tools.log_traceback()
+            return Failure(message="Cannot load chapters.")
+        return Success(data=[chapter[0] for chapter in chapters])
+
+    def get_notebooks_and_chapters_for_project(self, projectID:str) -> Success[list] | Failure:
+        notebooksResult = self.get_notebooks_for_project(projectID)
+        if not notebooksResult.ok:
+            return notebooksResult
+        notebooks = notebooksResult.data
         sidebarDataList = []
         if notebooks:
             # sort notebooks by name
@@ -344,7 +361,10 @@ class ProjectsUtils:
             for notebook in notebooks:
                 notebookID, notebookName, notebookDate = notebook
                 JSON = {"notebookID":notebookID, "notebookName":notebookName, "notebookDate":notebookDate, "chapters":[]}
-                chapters = self.get_chapters_for_notebook_of_project(projectID, notebookID)
+                chaptersResult = self.get_chapters_for_notebook_of_project(projectID, notebookID)
+                if not chaptersResult.ok:
+                    return chaptersResult
+                chapters = chaptersResult.data
                 if chapters:
                     # sort chapters by name
                     chapters = sorted(chapters, key=lambda field: field[1])
@@ -356,20 +376,22 @@ class ProjectsUtils:
                             "chapterDate": chapterDate
                             })
                 sidebarDataList.append(JSON)
-        return sidebarDataList
+        return Success(data=sidebarDataList)
 
-    def notebook_exists(self, projectID:str, notebookName:str) -> bool:
-        projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
-        with contextlib.closing(sqlite3.connect(projectDB)) as conn:
-            with contextlib.closing(conn.cursor()) as c:
-                query = 'SELECT EXISTS(SELECT 1 FROM notebooks WHERE notebook=(?))'
-                c.execute(query, (notebookName, ))
-                result = c.fetchone()[0]
-        if result == 1:
-            return True
-        return False
+    def notebook_exists(self, projectID:str, notebookName:str) -> Success[bool] | Failure:
+        try:
+            projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
+            with contextlib.closing(sqlite3.connect(projectDB)) as conn:
+                with contextlib.closing(conn.cursor()) as c:
+                    query = 'SELECT EXISTS(SELECT 1 FROM notebooks WHERE notebook=(?))'
+                    c.execute(query, (notebookName, ))
+                    result = c.fetchone()[0]
+        except Exception:
+            tools.log_traceback()
+            return Failure(message="Cannot check if notebook exists.")
+        return Success(data=result == 1)
 
-    def notebook_is_created(self, projectID:str, notebookName:str) -> bool:
+    def notebook_is_created(self, projectID:str, notebookName:str) -> Success[None] | Failure:
         today = datetime.today().strftime('%Y-%m-%d')
         projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
         try:
@@ -383,10 +405,10 @@ class ProjectsUtils:
                     conn.commit()
         except Exception:
             tools.log_traceback()
-            return False
-        return True
+            return Failure(message="Cannot create notebook")
+        return Success(data=None)
 
-    def notebook_name_is_set(self, projectID:str, notebookID:int, newNotebookName:str) -> bool:
+    def notebook_name_is_set(self, projectID:str, notebookID:int, newNotebookName:str) -> Success[None] | Failure:
         projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
         try:
             with contextlib.closing(sqlite3.connect(projectDB)) as conn:
@@ -400,10 +422,10 @@ class ProjectsUtils:
                     conn.commit()
         except Exception:
             tools.log_traceback()
-            return False
-        return True
+            return Failure(message="Cannot change notebook name")
+        return Success(data=None)
 
-    def project_description_is_set(self, projectID:str, newProjectDescription:str) -> bool:
+    def project_description_is_set(self, projectID:str, newProjectDescription:str) -> Success[None] | Failure:
         try:
             with contextlib.closing(sqlite3.connect(APPDB)) as conn:
                 with contextlib.closing(conn.cursor()) as c:
@@ -416,20 +438,20 @@ class ProjectsUtils:
                     conn.commit()
         except Exception:
             tools.log_traceback()
-            return False
-        return True
+            return Failure(message="Cannot change project description.")
+        return Success(data=None)
 
-    def project_name_is_set(self, projectID:str, newProjectName:str) -> bool:
+    def project_name_is_set(self, projectID:str, newProjectName:str) -> Success[None] | Failure:
         try:
             oldProjectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
             if not Path(oldProjectDirectory).exists():
-                return False
+                return Failure(message="Cannot change project name.")
             newProjectName = newProjectName
             newProjectDirectory = Path(oldProjectDirectory).parent.joinpath(newProjectName)
             Path(oldProjectDirectory).rename(newProjectDirectory)
 
             if not newProjectDirectory.exists():
-                return False
+                return Failure(message="Cannot change project name.")
         
             with contextlib.closing(sqlite3.connect(APPDB)) as conn:
                 with contextlib.closing(conn.cursor()) as c:
@@ -442,47 +464,51 @@ class ProjectsUtils:
                     conn.commit()
         except Exception:
             tools.log_traceback()
-            return False
-        return True
+            return Failure(message="Cannot change project name.")
+        return Success(data=None)
 
-    def new_section_directory_created(self, projectID:str, sectionID:str) -> bool:
-        projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
+    def new_section_directory_created(self, projectID:str, sectionID:str) -> Success[None] | Failure:
         try:
+            projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
             Path(projectDirectory).joinpath(f"sections/{sectionID}").mkdir(exist_ok=False)
         except Exception:
             tools.log_traceback()
-            return False
-        return True
+            return Failure(message="Cannot create section directory")
+        return Success(data=None)
 
-    def section_in_db_exists(self, projectID:str, sectionID:int) -> bool:
-        projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
-        with contextlib.closing(sqlite3.connect(projectDB)) as conn:
-            with contextlib.closing(conn.cursor()) as c:
-                query = 'SELECT EXISTS(SELECT 1 FROM sections WHERE id=(?))'
-                c.execute(query, (sectionID,))
-                result = c.fetchone()[0]
-        if result == 1:
-            return True
-        return False
+    def section_in_db_exists(self, projectID:str, sectionID:int) -> Success[bool] | Failure:
+        try:
+            projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
+            with contextlib.closing(sqlite3.connect(projectDB)) as conn:
+                with contextlib.closing(conn.cursor()) as c:
+                    query = 'SELECT EXISTS(SELECT 1 FROM sections WHERE id=(?))'
+                    c.execute(query, (sectionID,))
+                    result = c.fetchone()[0]
+        except Exception:
+            tools.log_traceback()
+            return Failure(message="Cannot check if section exists.")
+        return Success(data=result == 1)
 
-    def section_directory_exists(self, projectID:str, sectionID:int) -> bool:
-        projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
-        sectionDirPath = Path(projectDirectory).joinpath(f"sections/{sectionID}")
-        if sectionDirPath.exists():
-            return True
-        return False
+    def section_directory_exists(self, projectID:str, sectionID:int) -> Success[bool] | Failure:
+        try:
+            projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
+            sectionDirPath = Path(projectDirectory).joinpath(f"sections/{sectionID}")
+            return Success(data=sectionDirPath.exists())
+        except Exception:
+            tools.log_traceback()
+            return Failure(message="Cannot check if section directory exists.")
 
-    def section_directory_is_deleted(self, projectID:str, sectionID:int) -> bool:
+    def section_directory_is_deleted(self, projectID:str, sectionID:int) -> Success[None] | Failure:
         try:
             projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
             sectionDirPath = Path(projectDirectory).joinpath(f"sections/{sectionID}")
             shutil.rmtree(str(sectionDirPath))
         except Exception:
             tools.log_traceback()
-            return False
-        return True
+            return Failure(message="Cannot delete section directory.")
+        return Success(data=None)
 
-    def section_in_db_is_deleted(self, projectID:str, sectionID:int) -> bool:
+    def section_in_db_is_deleted(self, projectID:str, sectionID:int) -> Success[None] | Failure:
         try:
             projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
             with contextlib.closing(sqlite3.connect(projectDB)) as conn:
@@ -495,21 +521,23 @@ class ProjectsUtils:
                     conn.commit()
         except Exception:
             tools.log_traceback()
-            return False
-        return True
+            return Failure(message="Cannot delete section.")
+        return Success(data=None)
 
-    def chapter_exists(self, projectID:str, notebookID:int, chapterName:str) -> bool:
-        projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
-        with contextlib.closing(sqlite3.connect(projectDB)) as conn:
-            with contextlib.closing(conn.cursor()) as c:
-                query = 'SELECT EXISTS(SELECT 1 FROM chapters WHERE notebookID=(?) AND chapter=(?))'
-                c.execute(query, (notebookID, chapterName))
-                result = c.fetchone()[0]
-        if result == 1:
-            return True
-        return False
+    def chapter_exists(self, projectID:str, notebookID:int, chapterName:str) -> Success[bool] | Failure:
+        try:
+            projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
+            with contextlib.closing(sqlite3.connect(projectDB)) as conn:
+                with contextlib.closing(conn.cursor()) as c:
+                    query = 'SELECT EXISTS(SELECT 1 FROM chapters WHERE notebookID=(?) AND chapter=(?))'
+                    c.execute(query, (notebookID, chapterName))
+                    result = c.fetchone()[0]
+        except Exception:
+            tools.log_traceback()
+            return Failure(message="Cannot check if chapter exists.")
+        return Success(data=result == 1)
 
-    def chapter_is_created(self, projectID:str, notebookID:int, chapterName:str) -> bool: 
+    def chapter_is_created(self, projectID:str, notebookID:int, chapterName:str) -> Success[None] | Failure:
         today = datetime.today().strftime('%Y-%m-%d')
         projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
         try:
@@ -523,10 +551,10 @@ class ProjectsUtils:
                     conn.commit()
         except Exception:
             tools.log_traceback()
-            return False
-        return True
+            return Failure(message="Cannot create chapter")
+        return Success(data=None)
 
-    def chapter_name_is_set(self, projectID:str, chapterID:int, newChapterName:str) -> bool:
+    def chapter_name_is_set(self, projectID:str, chapterID:int, newChapterName:str) -> Success[None] | Failure:
         projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
         try:
             with contextlib.closing(sqlite3.connect(projectDB)) as conn:
@@ -540,10 +568,10 @@ class ProjectsUtils:
                     conn.commit()
         except Exception:
             tools.log_traceback()
-            return False
-        return True
+            return Failure(message="Cannot change chapter name")
+        return Success(data=None)
 
-    def get_sections_for_project(self, project_id:str) -> list[dict]:
+    def get_sections_for_project(self, project_id:str) -> Success[list[dict]] | Failure:
         project_dir, project_db = tools.get_paths_for_project_dir_and_db(project_id)
         try:
             with contextlib.closing(sqlite3.connect(project_db)) as conn:
@@ -551,14 +579,12 @@ class ProjectsUtils:
                     query = "SELECT id, section, content, tags FROM sections"
                     c.execute(query)
                     sections = c.fetchall()
-            if sections:
-                return [{"project_id":project_id, "section_id":s[0], 'title':s[1], 'content':s[2], 'tags':s[3]} for s in sections]
-            return {}
+            return Success(data=[{"project_id":project_id, "section_id":s[0], 'title':s[1], 'content':s[2], 'tags':s[3]} for s in sections])
         except Exception:
             tools.log_traceback()
-            return {}
+            return Failure(message="Failed to get project sections")
 
-    def get_sections_IDs_for_chapter(self, projectID:str, chapterID:int) -> list:
+    def get_sections_IDs_for_chapter(self, projectID:str, chapterID:int) -> Success[list] | Failure:
         projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
         try:
             with contextlib.closing(sqlite3.connect(projectDB)) as conn:
@@ -566,17 +592,18 @@ class ProjectsUtils:
                     query = "SELECT sectionID FROM chapters_sections_links WHERE chapterID=(?)"
                     c.execute(query, (chapterID,))
                     sectionsIDs = c.fetchall()
-            if sectionsIDs:
-                return [s[0] for s in sectionsIDs]
-            return []
+            return Success(data=[s[0] for s in sectionsIDs])
         except Exception:
             tools.log_traceback()
-            return []
+            return Failure(message="Cannot load sections of chapter.")
 
-    def get_chapter_sections(self, projectID:str, chapterID:int) -> list:
+    def get_chapter_sections(self, projectID:str, chapterID:int) -> Success[list] | Failure:
         try:
             projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
-            sectionsIDs = self.get_sections_IDs_for_chapter(projectID, chapterID)
+            sectionsIDsResult = self.get_sections_IDs_for_chapter(projectID, chapterID)
+            if not sectionsIDsResult.ok:
+                return sectionsIDsResult
+            sectionsIDs = sectionsIDsResult.data
             sectionsResults = [] 
             if sectionsIDs:
                 cols = ['id', 'section', 'tags', 'content', 'date']
@@ -608,12 +635,12 @@ class ProjectsUtils:
                     section = SectionUtils(**kwargs)
                     sectionsJSON[kwargs['ID']] = section.render_content_to_html()
                 sections = [sectionsJSON[ID] for ID in sectionsIDs]
-            return sections
+            return Success(data=sections)
         except Exception:
             tools.log_traceback()
-            return []
+            return Failure(message="Cannot load chapter sections.")
 
-    def get_sections_based_on_tag(self, projectID:str, tag:str, descending=False) -> list:
+    def get_sections_based_on_tag(self, projectID:str, tag:str, descending=False) -> Success[list] | Failure:
         projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
         sections = [] 
         try:
@@ -636,10 +663,10 @@ class ProjectsUtils:
                     sections = c.fetchall()
         except Exception:
             tools.log_traceback()
-            return sections
-        return sections
+            return Failure(message="Cannot load sections for tag.")
+        return Success(data=sections)
 
-    def get_chat_sections_content(self, projectID:str) -> list:
+    def get_chat_sections_content(self, projectID:str) -> Success[list] | Failure:
         projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
         sections = [] 
         try:
@@ -654,23 +681,25 @@ class ProjectsUtils:
                     sections = c.fetchall()
         except Exception:
             tools.log_traceback()
-            return sections
-        return [s[0] for s in sections]
+            return Failure(message="Failed to get chat sections")
+        return Success(data=[s[0] for s in sections])
 
 
-    def get_section_content_rendered(self, projectID:str, sectionID:int, render_type:str='html') -> list:
-        """Render section content to HTML"""
-        projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
-        cols = ['id', 'section', 'tags', 'content', 'date']
-        with contextlib.closing(sqlite3.connect(projectDB)) as conn:
-            with contextlib.closing(conn.cursor()) as c:
-                query = f"""
-                SELECT {','.join(cols)} FROM sections 
-                WHERE id=(?)
-                """
-                c.execute(query, (sectionID,))
-                result = c.fetchone()
-        if result:
+    def get_section_content_rendered(self, projectID:str, sectionID:int, render_type:str='html') -> Success[dict] | Failure:
+        """Render section content to HTML (default) or to Typst markup (render_type='pdf')."""
+        try:
+            projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
+            cols = ['id', 'section', 'tags', 'content', 'date']
+            with contextlib.closing(sqlite3.connect(projectDB)) as conn:
+                with contextlib.closing(conn.cursor()) as c:
+                    query = f"""
+                    SELECT {','.join(cols)} FROM sections
+                    WHERE id=(?)
+                    """
+                    c.execute(query, (sectionID,))
+                    result = c.fetchone()
+            if not result:
+                return Failure(message="Section not found.")
             colsMapper = {
                         "id":"ID",
                         "section":"title",
@@ -686,64 +715,74 @@ class ProjectsUtils:
             kwargs['section_dir_exists'] = int(Path(projectDirectory).joinpath(f"sections/{kwargs['ID']}").exists())
             section = SectionUtils(**kwargs)
             if render_type == "html":
-                return section.render_content_to_html()
-            elif render_type == "pdf":
-                return section.render_content_to_pdf()
-        return {}
+                return Success(data=section.render_content_to_html())
+            if render_type == "pdf":
+                return Success(data=section.render_content_to_pdf())
+            return Failure(message=f"Unknown render type '{render_type}'.")
+        except Exception:
+            tools.log_traceback()
+            return Failure(message="Cannot render section.")
 
-    def get_section_raw_content(self, projectID:str, sectionID:int) -> list:
-        projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
-        with contextlib.closing(sqlite3.connect(projectDB)) as conn:
-            with contextlib.closing(conn.cursor()) as c:
-                query = """
-                SELECT content FROM sections 
-                WHERE id=(?)
-                """
-                c.execute(query, (sectionID,))
-                result = c.fetchone()
-        if result:
-            return result[0]
-        return ""
+    def get_section_raw_content(self, projectID:str, sectionID:int) -> Success[str] | Failure:
+        try:
+            projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
+            with contextlib.closing(sqlite3.connect(projectDB)) as conn:
+                with contextlib.closing(conn.cursor()) as c:
+                    query = """
+                    SELECT content FROM sections
+                    WHERE id=(?)
+                    """
+                    c.execute(query, (sectionID,))
+                    result = c.fetchone()
+        except Exception:
+            tools.log_traceback()
+            return Failure(message="Cannot load section content.")
+        return Success(data=result[0] if result else "")
 
-    def get_section_title(self, projectID:str, sectionID:int) -> list:
-        projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
-        with contextlib.closing(sqlite3.connect(projectDB)) as conn:
-            with contextlib.closing(conn.cursor()) as c:
-                query = """
-                SELECT section FROM sections 
-                WHERE id=(?)
-                """
-                c.execute(query, (sectionID,))
-                result = c.fetchone()
-        if result:
-            return result[0]
-        return ""
+    def get_section_title(self, projectID:str, sectionID:int) -> Success[str] | Failure:
+        try:
+            projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
+            with contextlib.closing(sqlite3.connect(projectDB)) as conn:
+                with contextlib.closing(conn.cursor()) as c:
+                    query = """
+                    SELECT section FROM sections
+                    WHERE id=(?)
+                    """
+                    c.execute(query, (sectionID,))
+                    result = c.fetchone()
+        except Exception:
+            tools.log_traceback()
+            return Failure(message="Cannot load section title.")
+        return Success(data=result[0] if result else "")
 
-    def create_section_in_db(self, projectID:str, chapterID:int) -> int:
+    def create_section_in_db(self, projectID:str, chapterID:int) -> Success[int] | Failure:
         today = datetime.today().strftime('%Y-%m-%d')
-        projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
-        sectionID = None
-        with contextlib.closing(sqlite3.connect(projectDB)) as conn:
-            with contextlib.closing(conn.cursor()) as c:
-                query = """
-                INSERT INTO sections 
-                (section, tags, content, date)
-                VALUES (?,?,?,?)
-                """
-                c.execute(query, ('New section', json.dumps([]), '', today))
-                sectionID = c.lastrowid
-                conn.commit()
+        try:
+            projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
+            with contextlib.closing(sqlite3.connect(projectDB)) as conn:
+                with contextlib.closing(conn.cursor()) as c:
+                    query = """
+                    INSERT INTO sections
+                    (section, tags, content, date)
+                    VALUES (?,?,?,?)
+                    """
+                    c.execute(query, ('New section', json.dumps([]), '', today))
+                    sectionID = c.lastrowid
+                    conn.commit()
 
-                query = """
-                INSERT INTO chapters_sections_links 
-                (chapterID,sectionID) 
-                VALUES (?,?)
-                """
-                c.execute(query, (chapterID, sectionID))
-                conn.commit()
-        return sectionID
+                    query = """
+                    INSERT INTO chapters_sections_links
+                    (chapterID,sectionID)
+                    VALUES (?,?)
+                    """
+                    c.execute(query, (chapterID, sectionID))
+                    conn.commit()
+        except Exception:
+            tools.log_traceback()
+            return Failure(message="Cannot create section")
+        return Success(data=sectionID)
 
-    def insert_section_in_db(self, projectID:str, title:str, content:str, tags:list) -> int:
+    def insert_section_in_db(self, projectID:str, title:str, content:str, tags:list) -> Success[int] | Failure:
         today = datetime.today().strftime('%Y-%m-%d')
         projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
         sectionID = None
@@ -760,10 +799,10 @@ class ProjectsUtils:
                     conn.commit()
         except Exception:
             tools.log_traceback()
-            return sectionID
-        return sectionID
+            return Failure(message="Failed to store model response")
+        return Success(data=sectionID)
 
-    def section_title_is_set(self, projectID:str, sectionID:int, newSectionTitle:str) -> bool:
+    def section_title_is_set(self, projectID:str, sectionID:int, newSectionTitle:str) -> Success[None] | Failure:
         projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
         try:
             with contextlib.closing(sqlite3.connect(projectDB)) as conn:
@@ -773,10 +812,10 @@ class ProjectsUtils:
                     conn.commit()
         except Exception:
             tools.log_traceback()
-            return False
-        return True
+            return Failure(message="Cannot change section title")
+        return Success(data=None)
 
-    def section_content_is_set(self, projectID:str, sectionID:int, newSectionContent:str) -> bool:
+    def section_content_is_set(self, projectID:str, sectionID:int, newSectionContent:str) -> Success[None] | Failure:
         projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
         try:
             with contextlib.closing(sqlite3.connect(projectDB)) as conn:
@@ -786,10 +825,10 @@ class ProjectsUtils:
                     conn.commit()
         except Exception:
             tools.log_traceback()
-            return False
-        return True
+            return Failure(message="Error setting section content")
+        return Success(data=None)
 
-    def section_tags_is_set(self, projectID:str, sectionID:int, sectionTags:list) -> bool:
+    def section_tags_is_set(self, projectID:str, sectionID:int, sectionTags:list) -> Success[None] | Failure:
         projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
         try:
             with contextlib.closing(sqlite3.connect(projectDB)) as conn:
@@ -799,10 +838,10 @@ class ProjectsUtils:
                     conn.commit()
         except Exception:
             tools.log_traceback()
-            return False
-        return True
+            return Failure(message="Cannot change section tags.")
+        return Success(data=None)
 
-    def get_section_tags(self, projectID:str, sectionID:int) -> list:
+    def get_section_tags(self, projectID:str, sectionID:int) -> Success[list] | Failure:
         projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
         try:
             with contextlib.closing(sqlite3.connect(projectDB)) as conn:
@@ -813,36 +852,38 @@ class ProjectsUtils:
             tags = []
             if result:
                 tags = json.loads(result[0])
-            return tags
+            return Success(data=tags)
         except Exception:
             tools.log_traceback()
-            return []
+            return Failure(message="Cannot load section tags.")
 
-    def check_which_section_IDs_exist_in_db(self, projectID:str, sectionsIDs:list) -> list:
-        projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
-        placeholders = ','.join('?' for _ in sectionsIDs)
-        with contextlib.closing(sqlite3.connect(projectDB)) as conn:
-            with contextlib.closing(conn.cursor()) as c:
-                query = f"SELECT id FROM sections WHERE id IN ({placeholders})"
-                c.execute(query, sectionsIDs)
-                results = c.fetchall()
-        if results:
-            return [res[0] for res in results]
-        return []
-
-    def section_directory_is_created(self, projectID:str, sectionID:int) -> tuple:
-        projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
-        sectionDirectoryPath = Path(projectDirectory).joinpath(f"sections/{sectionID}")
-        if sectionDirectoryPath.exists():
-            return ("Section directory exists", False) 
+    def check_which_section_IDs_exist_in_db(self, projectID:str, sectionsIDs:list) -> Success[list] | Failure:
         try:
+            projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
+            placeholders = ','.join('?' for _ in sectionsIDs)
+            with contextlib.closing(sqlite3.connect(projectDB)) as conn:
+                with contextlib.closing(conn.cursor()) as c:
+                    query = f"SELECT id FROM sections WHERE id IN ({placeholders})"
+                    c.execute(query, sectionsIDs)
+                    results = c.fetchall()
+        except Exception:
+            tools.log_traceback()
+            return Failure(message="Cannot check which sections exist.")
+        return Success(data=[res[0] for res in results])
+
+    def section_directory_is_created(self, projectID:str, sectionID:int) -> Success[None] | Failure:
+        try:
+            projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
+            sectionDirectoryPath = Path(projectDirectory).joinpath(f"sections/{sectionID}")
+            if sectionDirectoryPath.exists():
+                return Failure(message="Section directory exists")
             sectionDirectoryPath.mkdir(exist_ok=False)
         except Exception:
             tools.log_traceback()
-            return ("Cannot create section directory", False)
-        return ("", True)
+            return Failure(message="Cannot create section directory")
+        return Success(data=None)
 
-    def get_sections_IDs_based_on_search_bar_query(self, projectID:str, queryTerms:str) -> dict:
+    def get_sections_IDs_based_on_search_bar_query(self, projectID:str, queryTerms:str) -> Success[dict] | Failure:
         projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
         projects = {}
         query = "SELECT id FROM sections WHERE"
@@ -895,13 +936,12 @@ class ProjectsUtils:
                         for projectName in queryTags['p']:
                             _projectID = tools.get_project_ID_based_on_name(projectName)
                             if _projectID is None:
-                                raise ValueError(f"Project '{projectName}' does not exist.")
-                                return []
+                                return Failure(message=f"Project '{projectName}' does not exist.")
                             _projectDirectory, _projectDB = tools.get_paths_for_project_dir_and_db(_projectID)
                             _projects.append((_projectID, _projectDB))
                     except Exception:
                         tools.log_traceback()
-                        return {}
+                        return Failure(message="Cannot resolve projects in search query.")
             else:
                 _projects.append((projectID, projectDB))
 
@@ -946,36 +986,42 @@ class ProjectsUtils:
                     query += f" {connector} "
                 query += f" {connector} ".join(contentTerms)
 
-            for item in _projects:
-                _projectID, _projectDB = item
-                with contextlib.closing(sqlite3.connect(_projectDB)) as conn:
-                    with contextlib.closing(conn.cursor()) as c:
-                        c.execute(query)
-                        IDs = c.fetchall()
-                if IDs:
-                    IDs = [res[0] for res in IDs]
-                projects[_projectID] = IDs
-        return projects
+            try:
+                for item in _projects:
+                    _projectID, _projectDB = item
+                    with contextlib.closing(sqlite3.connect(_projectDB)) as conn:
+                        with contextlib.closing(conn.cursor()) as c:
+                            c.execute(query)
+                            IDs = c.fetchall()
+                    if IDs:
+                        IDs = [res[0] for res in IDs]
+                    projects[_projectID] = IDs
+            except Exception:
+                tools.log_traceback()
+                return Failure(message="Cannot run search query.")
+        return Success(data=projects)
 
-    def get_section_ids_for_notebook(self, projectID:str, notebookID:int):
-        chapters = ProjectsUtils.get_chapters_for_notebook_of_project(projectID, notebookID)
-        if chapters:
-            chaptersIDs = [chapter[0] for chapter in chapters]
-            sectionsIDs = []
-            for chapterID in chaptersIDs:
-                sectionsIDs.extend(self.get_sections_IDs_for_chapter(projectID, chapterID))
-            if sectionsIDs:
-                sectionsIDs = list(set(sectionsIDs))
-        else:
-            sectionsIDs = []
-        return sectionsIDs
+    def get_section_ids_for_notebook(self, projectID:str, notebookID:int) -> Success[list] | Failure:
+        chaptersResult = ProjectsUtils.get_chapters_for_notebook_of_project(projectID, notebookID)
+        if not chaptersResult.ok:
+            return chaptersResult
+        sectionsIDs = []
+        for chapter in chaptersResult.data:
+            sectionsIDsResult = self.get_sections_IDs_for_chapter(projectID, chapter[0])
+            if not sectionsIDsResult.ok:
+                return sectionsIDsResult
+            sectionsIDs.extend(sectionsIDsResult.data)
+        return Success(data=list(set(sectionsIDs)))
 
-    def notebook_is_deleted(self, projectID:str, notebookID:int, keep_sections:bool) -> bool:
+    def notebook_is_deleted(self, projectID:str, notebookID:int, keep_sections:bool) -> Success[None] | Failure:
         projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
         try:
             sectionsIDs = []
             if not keep_sections:
-                sectionsIDs = self.get_section_ids_for_notebook(projectID, notebookID)
+                sectionsIDsResult = self.get_section_ids_for_notebook(projectID, notebookID)
+                if not sectionsIDsResult.ok:
+                    return Failure(message="Cannot delete notebook.")
+                sectionsIDs = sectionsIDsResult.data
 
             with contextlib.closing(sqlite3.connect(projectDB)) as conn:
                 with contextlib.closing(conn.cursor()) as c:
@@ -993,17 +1039,20 @@ class ProjectsUtils:
                     query = "DELETE FROM notebooks WHERE id=(?)"
                     c.execute(query, (notebookID,))
                     conn.commit()
-            return True
+            return Success(data=None)
         except Exception:
             tools.log_traceback()
-            return False
+            return Failure(message="Cannot delete notebook.")
 
-    def chapter_is_deleted(self, projectID:str, chapterID:int, keep_sections:bool) -> bool:
+    def chapter_is_deleted(self, projectID:str, chapterID:int, keep_sections:bool) -> Success[None] | Failure:
         projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
         try:
             sectionsIDs = []
             if not keep_sections:
-                sectionsIDs = self.get_sections_IDs_for_chapter(projectID, chapterID)
+                sectionsIDsResult = self.get_sections_IDs_for_chapter(projectID, chapterID)
+                if not sectionsIDsResult.ok:
+                    return Failure(message="Cannot delete chapter.")
+                sectionsIDs = sectionsIDsResult.data
             with contextlib.closing(sqlite3.connect(projectDB)) as conn:
                 with contextlib.closing(conn.cursor()) as c:
                     if sectionsIDs:
@@ -1017,12 +1066,12 @@ class ProjectsUtils:
                     query = "DELETE FROM chapters WHERE id=(?)"
                     c.execute(query, (chapterID,))
                     conn.commit()
-            return True
+            return Success(data=None)
         except Exception:
             tools.log_traceback()
-            return False
+            return Failure(message="Cannot delete chapter.")
 
-    def chapter_links_are_deleted(self, projectID:str, chapterID:int) -> bool:
+    def chapter_links_are_deleted(self, projectID:str, chapterID:int) -> Success[None] | Failure:
         projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
         try:
             with contextlib.closing(sqlite3.connect(projectDB)) as conn:
@@ -1032,10 +1081,10 @@ class ProjectsUtils:
                     conn.commit()
         except Exception:
             tools.log_traceback()
-            return False
-        return True
+            return Failure(message="Cannot rearrange sections")
+        return Success(data=None)
 
-    def project_is_deleted(self, projectID:str) -> bool:
+    def project_is_deleted(self, projectID:str) -> Success[None] | Failure:
         try:
             projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
             if not Path(projectDirectory).exists():
@@ -1048,10 +1097,10 @@ class ProjectsUtils:
                     conn.commit()
         except Exception:
             tools.log_traceback()
-            return False
-        return True
+            return Failure(message="Cannot delete project.")
+        return Success(data=None)
 
-    def chapter_sections_links_are_created(self, projectID:str, chapterID:int, sectionsIDs:list) -> bool:
+    def chapter_sections_links_are_created(self, projectID:str, chapterID:int, sectionsIDs:list) -> Success[None] | Failure:
         try:
             projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
             entries = [(chapterID, sID) for sID in sectionsIDs]
@@ -1062,10 +1111,10 @@ class ProjectsUtils:
                     conn.commit()
         except Exception:
             tools.log_traceback()
-            return False
-        return True
+            return Failure(message="Cannot rearrange sections")
+        return Success(data=None)
 
-    def get_data_for_omilayer(self, projectID:str, DBpath:str, layerName:str, nrows:str) -> tuple:
+    def get_data_for_omilayer(self, projectID:str, DBpath:str, layerName:str, nrows:str) -> Success[dict] | Failure:
         try:
             projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
             omi = Omilayers(str(Path(projectDirectory).joinpath(DBpath)))
@@ -1083,22 +1132,22 @@ class ProjectsUtils:
             jsonRows = []
             for row in df.values.tolist():
                 jsonRows.append({f"col{idx}":val for idx,val in enumerate(row, start=1)})
-            return (jsonCols, jsonRows, layerInfo)
+            return Success(data={"columns":jsonCols, "rows":jsonRows, "layerInfo":layerInfo})
         except Exception:
             tools.log_traceback()
-            return ([], [], "Cannot load layer data.")
+            return Failure(message="Cannot load layer data.")
 
-    def get_data_from_omilayer_for_plotting(self, projectID:str, DBpath:str, query:str) -> pd.DataFrame:
+    def get_data_from_omilayer_for_plotting(self, projectID:str, DBpath:str, query:str) -> Success[pd.DataFrame] | Failure:
         try:
             projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
             omi = Omilayers(str(Path(projectDirectory).joinpath(DBpath)))
             df = omi.run(query, fetchdf=True)
         except Exception:
             tools.log_traceback()
-            return pd.DataFrame()
-        return df
+            return Failure(message="Error executing query")
+        return Success(data=df)
 
-    def get_section_directory_tree(self, projectID:str, sectionID:int) -> list:
+    def get_section_directory_tree(self, projectID:str, sectionID:int) -> Success[list] | Failure:
         projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
         def build_tree(_path):
             tree = []
@@ -1116,18 +1165,20 @@ class ProjectsUtils:
                 sectionPathTree = []
         except Exception:
             tools.log_traceback()
-            return []
-        return sectionPathTree
+            return Failure(message="Cannot load section directory tree.")
+        return Success(data=sectionPathTree)
 
-    def omilayer_exists(self, projectID:str, dbPath:str, layerName:str) -> bool:
-        projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
-        dbFullPath = Path(projectDirectory).joinpath(dbPath)
-        omi = Omilayers(str(dbFullPath))
-        if omi._dbutils._table_exists(layerName):
-            return True
-        return False
+    def omilayer_exists(self, projectID:str, dbPath:str, layerName:str) -> Success[bool] | Failure:
+        try:
+            projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
+            dbFullPath = Path(projectDirectory).joinpath(dbPath)
+            omi = Omilayers(str(dbFullPath))
+            return Success(data=bool(omi._dbutils._table_exists(layerName)))
+        except Exception:
+            tools.log_traceback()
+            return Failure(message="Cannot check if omilayer exists.")
 
-    def new_omilayer_is_created(self, projectID:str, dbPath:str, layerName:str, layerDescription:str, columns:list) -> bool:
+    def new_omilayer_is_created(self, projectID:str, dbPath:str, layerName:str, layerDescription:str, columns:list) -> Success[None] | Failure:
         try:
             projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
             dbFullPath = Path(projectDirectory).joinpath(dbPath)
@@ -1148,10 +1199,10 @@ class ProjectsUtils:
                     con.execute(query, ["No available description.", layerName])
         except Exception:
             tools.log_traceback()
-            return False
-        return True
+            return Failure(message="Cannot create omilayer.")
+        return Success(data=None)
 
-    def get_column_names_and_dtypes_for_omilayer(self, projectID:str, dbRelativePath:str, layerName:str) -> dict:
+    def get_column_names_and_dtypes_for_omilayer(self, projectID:str, dbRelativePath:str, layerName:str) -> Success[list] | Failure:
         try:
             projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
             dbFullPath = Path(projectDirectory).joinpath(dbRelativePath)
@@ -1159,12 +1210,13 @@ class ProjectsUtils:
             with duckdb.connect(str(dbFullPath), read_only=True) as con:
                 query = f"DESCRIBE {layerName}"
                 cols = con.execute(query).fetchdf()
+            columns = [{"name":record['column_name'], "dtype":dtypesMapper[record['column_type']], "value":""} for record in cols.to_dict(orient='records')]
         except Exception:
             tools.log_traceback()
-            return {}
-        return [{"name":record['column_name'], "dtype":dtypesMapper[record['column_type']], "value":""} for record in cols.to_dict(orient='records')]
+            return Failure(message="Cannot load layer columns.")
+        return Success(data=columns)
 
-    def data_are_inserted_to_omilayer(self, projectID:str, dbRelativePath:str, layerName:str, layerData:list) -> bool:
+    def data_are_inserted_to_omilayer(self, projectID:str, dbRelativePath:str, layerName:str, layerData:list) -> Success[None] | Failure:
         try:
             projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
             dbFullPath = Path(projectDirectory).joinpath(dbRelativePath)
@@ -1179,10 +1231,10 @@ class ProjectsUtils:
             omi.layers[layerName].insert(df)
         except Exception:
             tools.log_traceback()
-            return False
-        return True
+            return Failure(message="Cannot insert data to omilayer")
+        return Success(data=None)
 
-    def file_is_inserted_to_omilayer(self, projectID:str, dbRelativePath:str, layerName:str, uploaded_file, file_extension:str) -> bool:
+    def file_is_inserted_to_omilayer(self, projectID:str, dbRelativePath:str, layerName:str, uploaded_file, file_extension:str) -> Success[None] | Failure:
         try:
             if file_extension == '.xls':
                 df = pd.read_excel(uploaded_file, engine='xlrd')
@@ -1197,10 +1249,10 @@ class ProjectsUtils:
             omi.layers[layerName].insert(df)
         except Exception:
             tools.log_traceback()
-            return False
-        return True
+            return Failure(message="Cannot insert file to omilayer")
+        return Success(data=None)
 
-    def omilayer_description_is_set(self, projectID:str, dbRelativePath:str, layerName:str, layerInfo:str) -> bool:
+    def omilayer_description_is_set(self, projectID:str, dbRelativePath:str, layerName:str, layerInfo:str) -> Success[None] | Failure:
         try:
             projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
             dbFullPath = Path(projectDirectory).joinpath(dbRelativePath)
@@ -1208,10 +1260,10 @@ class ProjectsUtils:
             omi.layers[layerName].set_info(layerInfo)
         except Exception:
             tools.log_traceback()
-            return False
-        return True
+            return Failure(message="Cannot set omilayer description.")
+        return Success(data=None)
 
-    def omilayer_is_deleted(self, projectID:str, dbRelativePath:str, layerName:str) -> bool:
+    def omilayer_is_deleted(self, projectID:str, dbRelativePath:str, layerName:str) -> Success[None] | Failure:
         try:
             projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
             dbFullPath = Path(projectDirectory).joinpath(dbRelativePath)
@@ -1219,10 +1271,10 @@ class ProjectsUtils:
             omi.layers.drop([layerName])
         except Exception:
             tools.log_traceback()
-            return False
-        return True
+            return Failure(message="Cannot delete layer")
+        return Success(data=None)
 
-    def remove_tag_from_sections_ok(self, projectID:str, tag:str) -> bool:
+    def remove_tag_from_sections_ok(self, projectID:str, tag:str) -> Success[None] | Failure:
         try:
             projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
             def strip_tag(tags):
@@ -1244,8 +1296,8 @@ class ProjectsUtils:
                 conn.commit()
         except Exception:
             tools.log_traceback()
-            return False
-        return True
+            return Failure(message="Error removing tag from sections")
+        return Success(data=None)
 
 
 class SectionUtils:
@@ -1294,10 +1346,13 @@ class AiUtils(ProjectsUtils):
 
     ai_models_fpath = APPDIR.joinpath("ai_models.json")
 
-    def get_chat_sections(self, projectID:str) -> list:
+    def get_chat_sections(self, projectID:str) -> Success[list] | Failure:
         try:
             projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
-            sectionsResults = self.get_sections_based_on_tag(projectID, "ai-chat", descending=True)
+            tagResult = self.get_sections_based_on_tag(projectID, "ai-chat", descending=True)
+            if not tagResult.ok:
+                return tagResult
+            sectionsResults = tagResult.data
             sections = []
             if sectionsResults:
                 colsMapper = {
@@ -1317,10 +1372,10 @@ class AiUtils(ProjectsUtils):
                     kwargs['section_dir_exists'] = int(Path(projectDirectory).joinpath(f"sections/{kwargs['ID']}").exists())
                     section = SectionUtils(**kwargs)
                     sections.append(section.render_content_to_html())
-            return sections
+            return Success(data=sections)
         except Exception:
             tools.log_traceback()
-            return []
+            return Failure(message="Cannot load chat sections.")
 
     def _clean_section_content(self, text):
         # Remove \begin and \end blocks along with any curly bracket tags
@@ -1332,93 +1387,123 @@ class AiUtils(ProjectsUtils):
         # Optional: strip leading and trailing whitespace from the whole text
         return text.strip()
 
-    def _append_section_content(self, projectID:str, section_id:int, expanded_prompt:list):
+    def _append_section_content(self, projectID:str, section_id:int, expanded_prompt:list) -> Success[None] | Failure:
+        contentResult = self.get_section_raw_content(projectID, section_id)
+        if not contentResult.ok:
+            return contentResult
+        titleResult = self.get_section_title(projectID, section_id)
+        if not titleResult.ok:
+            return titleResult
         try:
-            section_content = self.get_section_raw_content(projectID, section_id)
-            section_title = self.get_section_title(projectID, section_id)
-            section_content = self._clean_section_content(section_content)
-            expanded_prompt.append(f"# {section_title}")
-            expanded_prompt.append(section_content)
+            section_content = self._clean_section_content(contentResult.data)
         except Exception:
-            raise SyntaxError
+            tools.log_traceback()
+            return Failure(message="A section content is missing ais or aie")
+        expanded_prompt.append(f"# {titleResult.data}")
+        expanded_prompt.append(section_content)
+        return Success(data=None)
 
-    def _get_file_content(self, file_path:Path) -> str:
+    def _get_file_content(self, file_path:Path) -> Success[str] | Failure:
         file_extension = file_path.suffix
-        file_content = None
-        if file_extension == '.pdf':
-            if extras_installed:
-                file_content = pymupdf4llm.to_markdown(file_path)
-            else:
-                raise ValueError("extras are not installed")
-        elif file_extension == '.docx' or file_extension == '.doc':
-            if extras_installed:
+        try:
+            if file_extension == '.pdf':
+                if not extras_installed:
+                    return Failure(message="Extras are not installed")
+                return Success(data=pymupdf4llm.to_markdown(file_path))
+            if file_extension == '.docx' or file_extension == '.doc':
+                if not extras_installed:
+                    return Failure(message="Extras are not installed")
                 doc = Document(file_path)
-                full_text = []
-                for para in doc.paragraphs:
-                    full_text.append(para.text)
-                file_content = "\n".join(full_text)
-            else:
-                raise ValueError("extras are not installed")
-        elif tools.is_flat_file(file_path):
-            with open(file_path, 'r') as inf:
-                file_content = inf.read() 
-        return file_content
+                return Success(data="\n".join(para.text for para in doc.paragraphs))
+            if tools.is_flat_file(file_path):
+                with open(file_path, 'r') as inf:
+                    return Success(data=inf.read())
+        except Exception:
+            tools.log_traceback()
+            return Failure(message=f"Cannot read file '{file_path.name}' in prompt")
+        return Failure(message=f"Unsupported file type '{file_extension}' in prompt")
 
-    def expand_user_prompt(self, projectID:str, user_prompt:str) -> dict:
+    def expand_user_prompt(self, projectID:str, user_prompt:str) -> Success[dict] | Failure:
         prompt_lines = user_prompt.split("\n")
         expanded_prompt = []
         to_stdout = None
-        for line in prompt_lines:
-            line = line.strip()
-            if line.startswith("@section"):
-                section_id = int(line.split(":", 1)[1].strip())
-                self._append_section_content(projectID, section_id, expanded_prompt)
-            elif line.startswith("@chapter"):
-                chapter_id = int(line.split(":", 1)[1].strip())
-                sections_ids = self.get_sections_IDs_for_chapter(projectID, chapter_id)
-                for section_id in sections_ids:
-                    self._append_section_content(projectID, section_id, expanded_prompt)
-            elif line.startswith("@notebook"):
-                notebook_id = int(line.split(":", 1)[1].strip())
-                chapters_ids = self.get_chapters_ids_for_notebook(projectID, notebook_id)
-                for chapter_id in chapters_ids:
-                    sections_ids = self.get_sections_IDs_for_chapter(projectID, chapter_id)
-                    for section_id in sections_ids:
-                        self._append_section_content(projectID, section_id, expanded_prompt)
-            elif line.startswith("@stdout"):
-                stdout_path = line.split(":", 1)[1].strip()
-                # Note: the stdout file could not exist, thus test the parent path for existence.
-                if Path(stdout_path).parent.exists():
-                    to_stdout = stdout_path
-            elif line.startswith("@file"):
-                file_raw_path = line.split(":", 1)[1].strip()
+        try:
+            for line in prompt_lines:
+                line = line.strip()
+                if line.startswith("@section"):
+                    section_id = int(line.split(":", 1)[1].strip())
+                    appended = self._append_section_content(projectID, section_id, expanded_prompt)
+                    if not appended.ok:
+                        return appended
+                elif line.startswith("@chapter"):
+                    chapter_id = int(line.split(":", 1)[1].strip())
+                    sectionsResult = self.get_sections_IDs_for_chapter(projectID, chapter_id)
+                    if not sectionsResult.ok:
+                        return sectionsResult
+                    for section_id in sectionsResult.data:
+                        appended = self._append_section_content(projectID, section_id, expanded_prompt)
+                        if not appended.ok:
+                            return appended
+                elif line.startswith("@notebook"):
+                    notebook_id = int(line.split(":", 1)[1].strip())
+                    chaptersResult = self.get_chapters_ids_for_notebook(projectID, notebook_id)
+                    if not chaptersResult.ok:
+                        return chaptersResult
+                    for chapter_id in chaptersResult.data:
+                        sectionsResult = self.get_sections_IDs_for_chapter(projectID, chapter_id)
+                        if not sectionsResult.ok:
+                            return sectionsResult
+                        for section_id in sectionsResult.data:
+                            appended = self._append_section_content(projectID, section_id, expanded_prompt)
+                            if not appended.ok:
+                                return appended
+                elif line.startswith("@stdout"):
+                    stdout_path = line.split(":", 1)[1].strip()
+                    # Note: the stdout file could not exist, thus test the parent path for existence.
+                    if Path(stdout_path).parent.exists():
+                        to_stdout = stdout_path
+                elif line.startswith("@file"):
+                    file_raw_path = line.split(":", 1)[1].strip()
 
-                # Check if user provided full path, otherwise treat path as relative to the project.
-                file_full_path = Path(file_raw_path)
-                if not file_full_path.is_absolute():
-                    projectDir, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
-                    file_full_path = Path(projectDir).joinpath(file_raw_path)
+                    # Check if user provided full path, otherwise treat path as relative to the project.
+                    file_full_path = Path(file_raw_path)
+                    if not file_full_path.is_absolute():
+                        projectDir, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
+                        file_full_path = Path(projectDir).joinpath(file_raw_path)
 
-                if not file_full_path.exists():
-                    raise ValueError
+                    if not file_full_path.exists():
+                        return Failure(message="Wrong ID or path in prompt")
 
-                file_content = self._get_file_content(file_full_path)
-                if file_content is None:
-                    raise ValueError
+                    fileResult = self._get_file_content(file_full_path)
+                    if not fileResult.ok:
+                        return fileResult
 
-                expanded_prompt.append(file_content)
-            else:
-                expanded_prompt.append(line)
-        return {"to_stdout":to_stdout, 'expanded_prompt':"\n".join(expanded_prompt)} 
+                    expanded_prompt.append(fileResult.data)
+                else:
+                    expanded_prompt.append(line)
+        except ValueError:
+            tools.log_traceback()
+            return Failure(message="Wrong ID or path in prompt")
+        except Exception:
+            tools.log_traceback()
+            return Failure(message="Failed to parse user prompt")
+        return Success(data={"to_stdout":to_stdout, "expanded_prompt":"\n".join(expanded_prompt)})
 
-    def create_chat_history(self, projectID:str, new_prompt:str, chatSections:list) -> dict:
+    def create_chat_history(self, projectID:str, new_prompt:str, chatSections:list) -> Success[dict] | Failure:
         chat_history = []
         to_stdout = None
         if chatSections:
             for section in chatSections:
-                previous_user_prompt, ai_response = section.split("## Response")
+                try:
+                    previous_user_prompt, ai_response = section.split("## Response")
+                except ValueError:
+                    tools.log_traceback()
+                    return Failure(message="Cannot parse a previous chat section")
 
-                user_prompt = itemgetter("expanded_prompt")(self.expand_user_prompt(projectID, previous_user_prompt))
+                expandedResult = self.expand_user_prompt(projectID, previous_user_prompt)
+                if not expandedResult.ok:
+                    return expandedResult
+                user_prompt = expandedResult.data["expanded_prompt"]
 
                 chat_history.extend([
                     {
@@ -1431,23 +1516,32 @@ class AiUtils(ProjectsUtils):
                     },
 
                 ])
-        to_stdout, new_prompt = itemgetter("to_stdout", "expanded_prompt")(self.expand_user_prompt(projectID, new_prompt))
+        expandedResult = self.expand_user_prompt(projectID, new_prompt)
+        if not expandedResult.ok:
+            return expandedResult
+        to_stdout = expandedResult.data["to_stdout"]
+        new_prompt = expandedResult.data["expanded_prompt"]
         chat_history.append(
             {
                 "role": "user",
                 "content": new_prompt
             }
         )
-        return {"to_stdout":to_stdout, "chat_history": chat_history}
+        return Success(data={"to_stdout":to_stdout, "chat_history": chat_history})
 
-    def store_section_embedding(self, project_id:str, section_id:int, section_content:str) -> bool:
+    def store_section_embedding(self, project_id:str, section_id:int, section_content:str) -> Success[None] | Failure:
+        titleResult = self.get_section_title(project_id, section_id)
+        if not titleResult.ok:
+            return titleResult
         try:
-            section_title = self. get_section_title(project_id, section_id)
             section_content_clean = self._clean_section_content(section_content)
-            section_content = f"# {section_title}\n\n{section_content_clean}"
+            section_content = f"# {titleResult.data}\n\n{section_content_clean}"
             section_embedding = tools.create_section_embedding(section_content)
         except Exception:
-            return False
+            tools.log_traceback()
+            return Failure(message="Cannot create section embedding")
+        if not section_embedding:
+            return Failure(message="Cannot create section embedding")
         
         try:
             with duckdb.connect(VECTORDB) as con:
@@ -1467,10 +1561,10 @@ class AiUtils(ProjectsUtils):
                     )
         except Exception:
             tools.log_traceback()
-            return False
-        return True
+            return Failure(message="Cannot store section embedding")
+        return Success(data=None)
 
-    def delete_section_embedding(self, project_id: str, section_id: int | list[int]) -> bool:
+    def delete_section_embedding(self, project_id: str, section_id: int | list[int]) -> Success[None] | Failure:
         try:
             section_ids = section_id if isinstance(section_id, list) else [section_id]
             with duckdb.connect(VECTORDB) as con:
@@ -1481,10 +1575,10 @@ class AiUtils(ProjectsUtils):
                 )
         except Exception:
             tools.log_traceback()
-            return False
-        return True
+            return Failure(message="Cannot delete section embedding")
+        return Success(data=None)
 
-    def delete_project_embeddings(self, project_id: str) -> bool:
+    def delete_project_embeddings(self, project_id: str) -> Success[None] | Failure:
         try:
             with duckdb.connect(VECTORDB) as con:
                 con.execute(
@@ -1493,13 +1587,13 @@ class AiUtils(ProjectsUtils):
                 )
         except Exception:
             tools.log_traceback()
-            return False
-        return True
+            return Failure(message="Cannot delete project embeddings")
+        return Success(data=None)
 
-    def store_sections_embeddings(self, sections: list[dict]) -> bool:
+    def store_sections_embeddings(self, sections: list[dict]) -> Success[None] | Failure:
         """
         sections: list of [project_id, section_id, section_title, section_content]
-        Returns True only if all sections were stored successfully.
+        Returns Success only if all sections were stored successfully.
         """
         all_ok = True
 
@@ -1545,6 +1639,8 @@ class AiUtils(ProjectsUtils):
 
         except Exception:
             tools.log_traceback()
-            return False
+            return Failure(message="Failed to store embeddings")
 
-        return all_ok
+        if not all_ok:
+            return Failure(message="Failed to store embeddings for one or more sections")
+        return Success(data=None)

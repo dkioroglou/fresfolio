@@ -57,10 +57,14 @@ def app_api_create_project():
         data = request.get_json()
         projectName = data['projectName']
         projectDescription = data['projectDescription']
-        if PUTL.project_exists(projectName):
+        exists = PUTL.project_exists(projectName)
+        if not exists.ok:
+            return exists.message, 400
+        if exists.data:
             return "Project exists.", 400
-        if not PUTL.project_is_created(projectName, projectDescription):
-            return "Error creating project.", 400
+        created = PUTL.project_is_created(projectName, projectDescription)
+        if not created.ok:
+            return created.message, 400
         return "", 200
     except Exception:
         tools.log_traceback()
@@ -68,19 +72,23 @@ def app_api_create_project():
 
 @apiroutes.route('/api/get-projects', methods=['POST'])
 def app_api_fetch_projects():
-    projects = PUTL.get_projects()
-    return jsonify(projects)
+    result = PUTL.get_projects()
+    if not result.ok:
+        return result.message, 400
+    return jsonify(result.data)
 
 @apiroutes.route('/api/get-notebooks', methods=['POST'])
 def app_api_get_notebooks():
     data = request.get_json()
     projectID = data['projectID']
     try:
-        projectNotebooks = PUTL.get_notebooks_and_chapters_for_project(projectID)
+        result = PUTL.get_notebooks_and_chapters_for_project(projectID)
     except Exception:
         tools.log_traceback()
         return "", 400
-    return jsonify(projectNotebooks)
+    if not result.ok:
+        return result.message, 400
+    return jsonify(result.data)
 
 @apiroutes.route('/api/create-notebook', methods=['POST'])
 def app_api_create_notebook():
@@ -88,10 +96,14 @@ def app_api_create_notebook():
         data = request.get_json()
         projectID = data['projectID']
         notebookName = data['notebook']
-        if PUTL.notebook_exists(projectID, notebookName):
+        exists = PUTL.notebook_exists(projectID, notebookName)
+        if not exists.ok:
+            return exists.message, 400
+        if exists.data:
             return "Notebook exists", 400
-        if not PUTL.notebook_is_created(projectID, notebookName):
-            return "Cannot create notebook", 400
+        created = PUTL.notebook_is_created(projectID, notebookName)
+        if not created.ok:
+            return created.message, 400
         return "", 200
     except Exception:
         tools.log_traceback()
@@ -104,10 +116,14 @@ def app_api_create_chapter():
         projectID = data['projectID']
         notebookID = data['notebookID']
         chapterName = data['chapterName']
-        if PUTL.chapter_exists(projectID, notebookID, chapterName):
+        exists = PUTL.chapter_exists(projectID, notebookID, chapterName)
+        if not exists.ok:
+            return exists.message, 400
+        if exists.data:
             return "Chapter exists in notebook.", 400
-        if not PUTL.chapter_is_created(projectID, notebookID, chapterName):
-            return "Cannot create chapter", 400
+        created = PUTL.chapter_is_created(projectID, notebookID, chapterName)
+        if not created.ok:
+            return created.message, 400
         return "", 200
     except Exception:
         tools.log_traceback()
@@ -120,11 +136,15 @@ def app_api_set_notebook_name():
         projectID = data['projectID']
         notebookID = data['notebookID']
         newNotebookName = data['newNotebookName']
-        if PUTL.notebook_exists(projectID, newNotebookName):
+        exists = PUTL.notebook_exists(projectID, newNotebookName)
+        if not exists.ok:
+            return exists.message, 400
+        if exists.data:
             return "Notebook name exists", 400
-        if PUTL.notebook_name_is_set(projectID, notebookID, newNotebookName):
-            return "", 200
-        return "Cannot change notebook name", 400
+        result = PUTL.notebook_name_is_set(projectID, notebookID, newNotebookName)
+        if not result.ok:
+            return result.message, 400
+        return "", 200
     except Exception:
         tools.log_traceback()
         return "Something went wrong", 400
@@ -137,11 +157,15 @@ def app_api_set_chapter_name():
         notebookID = data['notebookID']
         chapterID = data['chapterID']
         newChapterName = data['newChapterName']
-        if PUTL.chapter_exists(projectID, notebookID, newChapterName):
+        exists = PUTL.chapter_exists(projectID, notebookID, newChapterName)
+        if not exists.ok:
+            return exists.message, 400
+        if exists.data:
             return "Chapter name exists.", 400
-        if PUTL.chapter_name_is_set(projectID, chapterID, newChapterName):
-            return "", 200
-        return "Cannot change chapter name", 400
+        result = PUTL.chapter_name_is_set(projectID, chapterID, newChapterName)
+        if not result.ok:
+            return result.message, 400
+        return "", 200
     except Exception:
         tools.log_traceback()
         return "Something went wrong", 400
@@ -152,8 +176,10 @@ def app_api_get_chapter_sections():
         data = request.get_json()
         projectID = data['projectID']
         chapterID = data['chapterID']
-        sections = PUTL.get_chapter_sections(projectID, chapterID)
-        return jsonify(sections)
+        result = PUTL.get_chapter_sections(projectID, chapterID)
+        if not result.ok:
+            return result.message, 400
+        return jsonify(result.data)
     except Exception:
         tools.log_traceback()
         return "Something went wrong", 400
@@ -163,8 +189,10 @@ def app_api_get_chat_sections():
     try:
         data = request.get_json()
         projectID = data['projectID']
-        sections = AIUTL.get_chat_sections(projectID)
-        return jsonify(sections)
+        result = AIUTL.get_chat_sections(projectID)
+        if not result.ok:
+            return result.message, 400
+        return jsonify(result.data)
     except Exception:
         tools.log_traceback()
         return "Something went wrong", 400
@@ -175,13 +203,13 @@ def app_api_create_section():
         data = request.get_json()
         projectID = data['projectID']
         chapterID = data['chapterID']
-        try:
-            newSectionID = PUTL.create_section_in_db(projectID, chapterID)
-        except Exception:
-            tools.log_traceback()
-            return 'Cannot create section', 400
-        data = PUTL.get_section_content_rendered(projectID, newSectionID) 
-        return jsonify({"sectionData": data}), 200
+        created = PUTL.create_section_in_db(projectID, chapterID)
+        if not created.ok:
+            return created.message, 400
+        rendered = PUTL.get_section_content_rendered(projectID, created.data)
+        if not rendered.ok:
+            return rendered.message, 400
+        return jsonify({"sectionData": rendered.data}), 200
     except Exception:
         tools.log_traceback()
         return "Something went wrong", 400
@@ -193,9 +221,10 @@ def app_api_set_section_title():
         projectID = data['projectID']
         sectionID = data['sectionID']
         newSectionTitle = data['newSectionTitle']
-        if PUTL.section_title_is_set(projectID, sectionID, newSectionTitle):
-            return "", 200
-        return "Cannot change section title", 400
+        result = PUTL.section_title_is_set(projectID, sectionID, newSectionTitle)
+        if not result.ok:
+            return result.message, 400
+        return "", 200
     except Exception:
         tools.log_traceback()
         return "Something went wrong", 400
@@ -206,7 +235,10 @@ def app_api_get_section_raw_content():
         data = request.get_json()
         projectID = data['projectID']
         sectionID = data['sectionID']
-        sectionRawContent = PUTL.get_section_raw_content(projectID, sectionID)
+        result = PUTL.get_section_raw_content(projectID, sectionID)
+        if not result.ok:
+            return result.message, 400
+        sectionRawContent = result.data
         if data.get('keepNewLine', False):
             if data['keepNewLine'] == 1:
                 return jsonify({"sectionRawContent":sectionRawContent}), 200
@@ -230,10 +262,13 @@ def app_api_set_section_content():
                 args=(projectID, sectionID, newSectionContent),
                 daemon=True
             ).start()
-        if PUTL.section_content_is_set(projectID, sectionID, newSectionContent):
-            data = PUTL.get_section_content_rendered(projectID, sectionID) 
-            return jsonify({"sectionData": data}), 200
-        return "Error setting section content"
+        saved = PUTL.section_content_is_set(projectID, sectionID, newSectionContent)
+        if not saved.ok:
+            return saved.message, 400
+        rendered = PUTL.get_section_content_rendered(projectID, sectionID)
+        if not rendered.ok:
+            return rendered.message, 400
+        return jsonify({"sectionData": rendered.data}), 200
     except Exception:
         tools.log_traceback()
         return "Something went wrong", 400
@@ -244,8 +279,10 @@ def app_api_update_section_content():
         data = request.get_json()
         projectID = data['projectID']
         sectionID = data['sectionID']
-        data = PUTL.get_section_content_rendered(projectID, sectionID) 
-        return jsonify({"sectionData": data}), 200
+        rendered = PUTL.get_section_content_rendered(projectID, sectionID)
+        if not rendered.ok:
+            return rendered.message, 400
+        return jsonify({"sectionData": rendered.data}), 200
     except Exception:
         tools.log_traceback()
         return "Something went wrong", 400
@@ -256,10 +293,10 @@ def app_api_create_section_directory():
         data = request.get_json()
         projectID = data['projectID']
         sectionID = data['sectionID']
-        message, section_directory_created = PUTL.section_directory_is_created(projectID, sectionID)
-        if section_directory_created:
-            return "", 200
-        return message, 400
+        result = PUTL.section_directory_is_created(projectID, sectionID)
+        if not result.ok:
+            return result.message, 400
+        return "", 200
     except Exception:
         tools.log_traceback()
         return "Something went wrong", 400
@@ -288,14 +325,19 @@ def app_api_get_sections_for_search():
             else:
                 return "Extras not installed", 400
         else:
-            sectionsIDsPerProject = PUTL.get_sections_IDs_based_on_search_bar_query(projectID, query)
+            searchResult = PUTL.get_sections_IDs_based_on_search_bar_query(projectID, query)
+            if not searchResult.ok:
+                return searchResult.message, 400
+            sectionsIDsPerProject = searchResult.data
         if not sectionsIDsPerProject:
             return "Search query matched no sections.", 400
         sectionsRendered = []
         for projectID in sectionsIDsPerProject:
             sectionsIDs = sectionsIDsPerProject[projectID]
             for sectionID in sectionsIDs:
-                sectionsRendered.append(PUTL.get_section_content_rendered(projectID, sectionID))
+                rendered = PUTL.get_section_content_rendered(projectID, sectionID)
+                if rendered.ok:
+                    sectionsRendered.append(rendered.data)
         if sectionsRendered:
             return jsonify(sectionsRendered), 200
         return "Search query matched no sections.", 400
@@ -309,19 +351,19 @@ def app_api_delete_section():
         data = request.get_json()
         projectID = data['projectID']
         sectionID = data['sectionID']
-        if PUTL.section_directory_exists(projectID, sectionID):
-            sectionDirDeleted = False
-        else:
-            sectionDirDeleted = True
-        if not sectionDirDeleted:
-            sectionDirDeleted = PUTL.section_directory_is_deleted(projectID, sectionID)
+        dirExists = PUTL.section_directory_exists(projectID, sectionID)
+        if not dirExists.ok:
+            return dirExists.message, 400
+        sectionDirDeleted = True
+        if dirExists.data:
+            sectionDirDeleted = PUTL.section_directory_is_deleted(projectID, sectionID).ok
 
-        if PUTL.section_in_db_exists(projectID, sectionID):
-            sectionInDBDeleted = False
-        else:
-            sectionInDBDeleted = True
-        if not sectionInDBDeleted:
-            sectionInDBDeleted = PUTL.section_in_db_is_deleted(projectID, sectionID)
+        dbExists = PUTL.section_in_db_exists(projectID, sectionID)
+        if not dbExists.ok:
+            return dbExists.message, 400
+        sectionInDBDeleted = True
+        if dbExists.data:
+            sectionInDBDeleted = PUTL.section_in_db_is_deleted(projectID, sectionID).ok
         
         if sectionDirDeleted and sectionInDBDeleted:
             if extras_installed and tools.VECTORDB.exists():
@@ -345,16 +387,20 @@ def app_api_delete_notebook():
         sectionsFate = data['sections-fate']
 
         if sectionsFate != "keep_sections" and extras_installed and tools.VECTORDB.exists():
-            sections_ids = PUTL.get_section_ids_for_notebook(projectID, notebookID)
+            idsResult = PUTL.get_section_ids_for_notebook(projectID, notebookID)
+            if not idsResult.ok:
+                return idsResult.message, 400
+            sections_ids = idsResult.data
             threading.Thread(
                 target=AIUTL.delete_section_embedding,
                 args=(projectID, sections_ids),
                 daemon=True
             ).start()
 
-        if PUTL.notebook_is_deleted(projectID, notebookID, keep_sections=(sectionsFate=="keep-sections")):
-            return "", 200
-        return "Cannot delete notebook.", 400
+        result = PUTL.notebook_is_deleted(projectID, notebookID, keep_sections=(sectionsFate=="keep-sections"))
+        if not result.ok:
+            return result.message, 400
+        return "", 200
     except Exception:
         tools.log_traceback()
         return "Something went wrong", 400
@@ -368,16 +414,20 @@ def app_api_delete_chapter():
         sectionsFate = data['sections-fate']
 
         if sectionsFate != "keep_sections" and extras_installed and tools.VECTORDB.exists():
-            sections_ids = PUTL.get_sections_IDs_for_chapter(projectID, chapterID)
+            idsResult = PUTL.get_sections_IDs_for_chapter(projectID, chapterID)
+            if not idsResult.ok:
+                return idsResult.message, 400
+            sections_ids = idsResult.data
             threading.Thread(
                 target=AIUTL.delete_section_embedding,
                 args=(projectID, sections_ids),
                 daemon=True
             ).start()
 
-        if PUTL.chapter_is_deleted(projectID, chapterID, keep_sections=(sectionsFate=="keep-sections")):
-            return "", 200
-        return "Cannot delete notebook.", 400
+        result = PUTL.chapter_is_deleted(projectID, chapterID, keep_sections=(sectionsFate=="keep-sections"))
+        if not result.ok:
+            return result.message, 400
+        return "", 200
     except Exception:
         tools.log_traceback()
         return "Something went wrong", 400
@@ -388,9 +438,10 @@ def app_api_set_project_description():
         data = request.get_json()
         projectID = data['projectID']
         newProjectDescription = data['newProjectDescription']
-        if PUTL.project_description_is_set(projectID, newProjectDescription):
-            return "", 200
-        return "Cannot change project description.", 400
+        result = PUTL.project_description_is_set(projectID, newProjectDescription)
+        if not result.ok:
+            return result.message, 400
+        return "", 200
     except Exception:
         tools.log_traceback()
         return "Something went wrong", 400
@@ -401,11 +452,15 @@ def app_api_set_project_name():
         data = request.get_json()
         projectID = data['projectID']
         newProjectName = data['newProjectName']
-        if PUTL.project_exists(newProjectName):
+        exists = PUTL.project_exists(newProjectName)
+        if not exists.ok:
+            return exists.message, 400
+        if exists.data:
             return "Project name exists.", 400
-        if PUTL.project_name_is_set(projectID, newProjectName):
-            return "", 200
-        return "Cannot change project name.", 400
+        result = PUTL.project_name_is_set(projectID, newProjectName)
+        if not result.ok:
+            return result.message, 400
+        return "", 200
     except Exception:
         tools.log_traceback()
         return "Something went wrong", 400
@@ -415,14 +470,15 @@ def app_api_delete_project():
     try:
         data = request.get_json()
         projectID = data['projectID']
-        if PUTL.project_is_deleted(projectID):
-            threading.Thread(
-                target=AIUTL.delete_project_embeddings,
-                args=(projectID, ),
-                daemon=True
-            ).start()
-            return "", 200
-        return "Cannot delete project.", 400
+        result = PUTL.project_is_deleted(projectID)
+        if not result.ok:
+            return result.message, 400
+        threading.Thread(
+            target=AIUTL.delete_project_embeddings,
+            args=(projectID, ),
+            daemon=True
+        ).start()
+        return "", 200
     except Exception:
         tools.log_traceback()
         return "Something went wrong", 400
@@ -434,9 +490,10 @@ def app_api_set_section_tags():
         projectID = data['projectID']
         sectionID = data['sectionID']
         sectionTags = data['sectionTags']
-        if PUTL.section_tags_is_set(projectID, sectionID, sectionTags):
-            return "", 200
-        return "Cannot change section tags.", 400
+        result = PUTL.section_tags_is_set(projectID, sectionID, sectionTags)
+        if not result.ok:
+            return result.message, 400
+        return "", 200
     except Exception:
         tools.log_traceback()
         return "Something went wrong", 400
@@ -460,18 +517,18 @@ def app_api_set_chapter_sections_order():
             except Exception:
                 continue
         sectionsIDs = list(dict.fromkeys(sectionsIDs)) # Remove duplicates and keep order
-        sectionsIDsExistInDB = PUTL.check_which_section_IDs_exist_in_db(projectID, sectionsIDs)
-        sectionsIDs = [sID for sID in sectionsIDs if sID in sectionsIDsExistInDB]
-        if PUTL.chapter_links_are_deleted(projectID, chapterID):
-            if sectionsIDs:
-                if PUTL.chapter_sections_links_are_created(projectID, chapterID, sectionsIDs):
-                    return "", 200
-                else:
-                    return "Cannot rearrange sections", 400
-            else:
-                return "", 200
-        else:
-            return "Cannot rearrange sections", 400
+        existResult = PUTL.check_which_section_IDs_exist_in_db(projectID, sectionsIDs)
+        if not existResult.ok:
+            return existResult.message, 400
+        sectionsIDs = [sID for sID in sectionsIDs if sID in existResult.data]
+        unlinked = PUTL.chapter_links_are_deleted(projectID, chapterID)
+        if not unlinked.ok:
+            return unlinked.message, 400
+        if sectionsIDs:
+            linked = PUTL.chapter_sections_links_are_created(projectID, chapterID, sectionsIDs)
+            if not linked.ok:
+                return linked.message, 400
+        return "", 200
     except Exception:
         tools.log_traceback()
         return "Something went wrong", 400
@@ -496,11 +553,14 @@ def app_api_get_data_for_omilayer():
         DBpath = data['DBpath']
         layerName = data['layer']
         nrows = data['nrows']
-        columns, rows, layerInfo = PUTL.get_data_for_omilayer(projectID, DBpath, layerName, nrows)
+        result = PUTL.get_data_for_omilayer(projectID, DBpath, layerName, nrows)
     except Exception:
         tools.log_traceback()
         return "Something went wrong", 400
-    return jsonify({"columns":columns, "rows":rows, "layerInfo":layerInfo})
+    if not result.ok:
+        # Same payload shape as before for a layer that cannot be loaded.
+        return jsonify({"columns":[], "rows":[], "layerInfo":result.message})
+    return jsonify(result.data)
 
 @apiroutes.route('/api/get-section-directory-tree', methods=['POST'])
 def app_api_get_section_directory_tree():
@@ -508,11 +568,13 @@ def app_api_get_section_directory_tree():
         data = request.get_json()
         projectID = data['projectID']
         sectionID = data['sectionID']
-        sectionDirectoryTree = PUTL.get_section_directory_tree(projectID, sectionID)
+        result = PUTL.get_section_directory_tree(projectID, sectionID)
     except Exception:
         tools.log_traceback()
         return "Something went wrong", 400
-    return jsonify(sectionDirectoryTree)
+    if not result.ok:
+        return result.message, 400
+    return jsonify(result.data)
 
 
 
@@ -596,11 +658,15 @@ def api_create_new_omilayer():
         layerDescription = data['layerDescription']
         columns = data['columns']
 
-        if PUTL.omilayer_exists(projectID, dbPath, layerName):
+        exists = PUTL.omilayer_exists(projectID, dbPath, layerName)
+        if not exists.ok:
+            return exists.message, 400
+        if exists.data:
             return "Omilayer already exists", 400
 
-        if not PUTL.new_omilayer_is_created(projectID, dbPath, layerName, layerDescription, columns):
-            return "Cannot create omilayer.", 400
+        created = PUTL.new_omilayer_is_created(projectID, dbPath, layerName, layerDescription, columns)
+        if not created.ok:
+            return created.message, 400
     except Exception:
         tools.log_traceback()
         return "Cannot create omilayer.", 400
@@ -613,7 +679,10 @@ def api_get_omilayer_column_names_and_dtypes():
         projectID = data['projectID']
         dbPath = data['dbPath']
         layerName = data['layerName']
-        layerColumns = PUTL.get_column_names_and_dtypes_for_omilayer(projectID, dbPath, layerName)
+        result = PUTL.get_column_names_and_dtypes_for_omilayer(projectID, dbPath, layerName)
+        if not result.ok:
+            return result.message, 400
+        layerColumns = result.data
         if len(layerColumns) > 10:
             return "Layer has more than 10 columns", 400
     except Exception:
@@ -629,8 +698,9 @@ def api_insert_data_to_omilayer():
         dbPath = data['dbPath']
         layerName = data['layerName']
         layerData = data['layerData']
-        if not PUTL.data_are_inserted_to_omilayer(projectID, dbPath, layerName, layerData):
-            return "Cannot insert data to omilayer", 400
+        result = PUTL.data_are_inserted_to_omilayer(projectID, dbPath, layerName, layerData)
+        if not result.ok:
+            return result.message, 400
     except Exception:
         tools.log_traceback()
         return "Something went wrong", 400
@@ -652,8 +722,9 @@ def upload_file_to_omilayer():
         if file_extension == '.xlsx' and not tools.is_module_installed("openpyxl"):
             return "Python package 'openpyxl' is not installed", 400
 
-        if not PUTL.file_is_inserted_to_omilayer(projectID, dbPath, layerName, uploaded_file, file_extension):
-            return "Cannot insert file to omilayer", 400
+        result = PUTL.file_is_inserted_to_omilayer(projectID, dbPath, layerName, uploaded_file, file_extension)
+        if not result.ok:
+            return result.message, 400
     except Exception:
         tools.log_traceback()
         return 'Cannot insert file to omilayer.', 400
@@ -667,8 +738,9 @@ def api_set_omilayer_description():
         dbPath = data['dbPath']
         layerName = data['layerName']
         layerInfo = data['layerInfo']
-        if not PUTL.omilayer_description_is_set(projectID, dbPath, layerName, layerInfo):
-            return "Cannot set omilayer description.", 400
+        result = PUTL.omilayer_description_is_set(projectID, dbPath, layerName, layerInfo)
+        if not result.ok:
+            return result.message, 400
     except Exception:
         tools.log_traceback()
         return 'Cannot set omilayer description.', 400
@@ -681,8 +753,9 @@ def api_delete_omilayer():
         projectID = data['projectID']
         dbPath = data['dbPath']
         layerName = data['layerName']
-        if not PUTL.omilayer_is_deleted(projectID, dbPath, layerName):
-            return 'Cannot delete layer', 400
+        result = PUTL.omilayer_is_deleted(projectID, dbPath, layerName)
+        if not result.ok:
+            return result.message, 400
     except Exception:
         tools.log_traceback()
         return 'Cannot delete layer', 400
@@ -708,10 +781,10 @@ def app_api_get_view_sections():
     try:
         renderedSections = []
         for sectionID in sectionsIDs:
-            renderedSection = PUTL.get_section_content_rendered(projectID, sectionID)
-            if not renderedSection:
+            rendered = PUTL.get_section_content_rendered(projectID, sectionID)
+            if not rendered.ok:
                 return 'One or more section IDs not found.', 400
-            renderedSections.append(renderedSection)
+            renderedSections.append(rendered.data)
     except Exception:
         tools.log_traceback()
         return 'One or more section IDs not found.', 400
@@ -763,7 +836,10 @@ def app_api_sections_to_pdf():
 """
         pdf_content = [pdfOptions]
         for sectionID in sectionsIDs:
-            sectionRenderedContainers = PUTL.get_section_content_rendered(projectID, sectionID, render_type='pdf')
+            renderedResult = PUTL.get_section_content_rendered(projectID, sectionID, render_type='pdf')
+            if not renderedResult.ok:
+                return 'Error creating PDF', 400
+            sectionRenderedContainers = renderedResult.data
             pdf_content.append(f'= {sectionRenderedContainers["title"]}')
             for containerJSON in sectionRenderedContainers['content']:
                 for contentJSON in containerJSON['content']:
@@ -957,14 +1033,20 @@ def api_fetch_layer_data():
         layerCols = query['cols'].strip()
         queryCondition = query['condition'].strip()
 
-        if not PUTL.omilayer_exists(projectID, DBpath, layer):
+        exists = PUTL.omilayer_exists(projectID, DBpath, layer)
+        if not exists.ok:
+            return exists.message, 400
+        if not exists.data:
             return "Layer does not exist.", 400
 
         sqlQuery = f"SELECT {layerCols} FROM {layer}"
         if queryCondition:
             sqlQuery += f" {queryCondition}"
 
-        df = PUTL.get_data_from_omilayer_for_plotting(projectID, DBpath, sqlQuery)
+        dataResult = PUTL.get_data_from_omilayer_for_plotting(projectID, DBpath, sqlQuery)
+        if not dataResult.ok:
+            return dataResult.message, 400
+        df = dataResult.data
     except Exception as e:
         return "Error executing query", 400
 
