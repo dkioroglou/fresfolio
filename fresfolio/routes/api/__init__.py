@@ -1127,7 +1127,7 @@ def api_submit_prompt_to_ai():
         return jsonify({"to_stdout":True, "sectionData": ""}), 200
 
     if oneShotPromptsFlag:
-        _ = PUTL.remove_tag_from_sections_ok(projectID, 'ai-chat')
+        _ = PUTL.remove_tag_from_sections_ok(projectID, 'ai-chat').data
 
     today = datetime.today().strftime('%Y-%m-%d')
     new_section_title = f"{ai_model} response on {today}"
@@ -1135,14 +1135,14 @@ def api_submit_prompt_to_ai():
     tags = ['ai-chat']
 
     try:
-        new_section_id =  PUTL.insert_section_in_db(projectID, new_section_title, new_section_content, tags)
+        new_section_id =  PUTL.insert_section_in_db(projectID, new_section_title, new_section_content, tags).data
     except Exception:
         tools.log_traceback()
         return "Failed to store model response", 400
 
     section = {}
     try:
-        section = PUTL.get_section_content_rendered(projectID, new_section_id)
+        section = PUTL.get_section_content_rendered(projectID, new_section_id).data
     except Exception:
         tools.log_traceback()
         return "Failed to render model response", 400
