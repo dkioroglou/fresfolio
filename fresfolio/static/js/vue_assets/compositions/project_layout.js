@@ -3,13 +3,22 @@ const { defineComponent } = Vue;
 import SectionCard from '/static/js/vue_assets/components/section_card.js'
 import Todos from '/static/js/vue_assets/components/todos.js'
 import OmilayersRenderer from '/static/js/vue_assets/components/omilayers_renderer.js';
+import SearchDrawer from '/static/js/vue_assets/components/search_drawer.js';
+import ViewDrawer from '/static/js/vue_assets/components/view_drawer.js';
+import PinnedDrawer from '/static/js/vue_assets/components/pinned_drawer.js';
+import ChatDrawer from '/static/js/vue_assets/components/chat_drawer.js';
+import ProcessesDrawer from '/static/js/vue_assets/components/processes_drawer.js';
 
 const ProjectLayout = defineComponent({
     components: {
         SectionCard,
         Todos,
-        OmilayersRenderer
-
+        OmilayersRenderer,
+        SearchDrawer,
+        ViewDrawer,
+        PinnedDrawer,
+        ChatDrawer,
+        ProcessesDrawer
     },
     props:['selectedProjectID', 'selectedProjectName'],
     data () {
@@ -40,13 +49,9 @@ const ProjectLayout = defineComponent({
             renderedChapterName: "",
             renderedChapterSectionsOrder: "",
             showRearrangeChapterSectionsDialog: false,
-            showSearchSectionsDialog: false,
-            searchSectionsOrder: "",
             showFileUploaderDialog: false,
             fetchedSectionsToRender: true,
-            fetchingChatSectionsToRender: false,
             renderedSections: [],
-            chatSections: [],
             searchSections: [],
             viewSections: [],
             pinnedSections: [],
@@ -61,7 +66,6 @@ const ProjectLayout = defineComponent({
             expandAll: false,
             searchText: '',
             useRAG: false,
-            oneShotPrompts: true,
             searchThreshold: 0.7,
             sectionIDToUploadFiles: null,
             uploadToSectionRoute: "/api/upload-files-to-section",
@@ -89,20 +93,14 @@ const ProjectLayout = defineComponent({
             initialCode: "",
             processesList: [],
             processPollingInterval: null,
-            chatPrompt: "",
-            isSubmittingPrompt: false,
             ai_api_key_found: false,
-            ai_models: [],
-            allAiModels: [],
-            selectedModel: "",
+            chatModelsAvailable: false,
             logViewerContent: "",
             showLogViewer: false,
             creatingRag: false,
             initChecks: {},
             taskID: null,
-            monitorTaskTimer: null,
-            showSelectAiModelDialog: false,
-            abortController: null
+            monitorTaskTimer: null
         }
     },
     methods: {
@@ -127,15 +125,8 @@ const ProjectLayout = defineComponent({
             this.drawers[name] = !wasOpen;
         },
         toggleChatDrawer() {
-            if (this.chatSections.length === 0){
-                this.getChatSections();
-            }
+            // Fetching chat sections and focusing the prompt are handled by ChatDrawer.
             this.toggleDrawer('chat');
-            if (this.drawers.chat) {
-            this.$nextTick(() => {
-                this.$refs.chatInput?.focus();
-            });
-            }
         },
         clearSearchSections() {
             this.toggleDrawer("search")
@@ -203,38 +194,6 @@ const ProjectLayout = defineComponent({
                 }
             } catch (error) {
                 this.fetchedSectionsToRender = true;
-                console.error(error);
-            }
-        },
-        async getChatSections() {
-            this.fetchingChatSectionsToRender = true;
-            try {
-                const response = await fetch("/api/get-chat-sections", {
-                    method: "POST",
-                    headers: {
-                        "Content-Type": "application/json",
-                    },
-                    body: JSON.stringify(
-                        {
-                            "projectID": this.selectedProjectID
-                        }
-                    )
-                });
-
-                if (response.ok) {
-                    this.chatSections = await response.json();
-                    this.fetchingChatSectionsToRender = false;
-                } else {
-                    const responseText = await response.text();
-                    this.fetchingChatSectionsToRender = false;
-                    this.$q.notify({
-                        message: responseText,
-                        color: 'negative',
-                        position: "top-right"
-                    })
-                }
-            } catch (error) {
-                this.fetchingChatSectionsToRender = false;
                 console.error(error);
             }
         },
@@ -497,7 +456,7 @@ const ProjectLayout = defineComponent({
             this.renderedSections = this.renderedSections.filter(section => section.ID !== sectionID);
             this.searchSections = this.searchSections.filter(section => section.ID !== sectionID);
             this.pinnedSections = this.pinnedSections.filter(section => section.ID !== sectionID);
-            this.chatSections = this.chatSections.filter(section => section.ID !== sectionID);
+            this.$refs.chatDrawer?.removeSection(sectionID);
             this.viewSections = this.viewSections.filter(section => section.ID !== sectionID);
         },
         pinSection(projectID, sectionID) {
@@ -869,13 +828,6 @@ const ProjectLayout = defineComponent({
             })
             this.showRearrangeChapterSectionsDialog = true;
         },
-        getSearchSectionsOrder() {
-            this.searchSectionsOrder = "";
-            this.searchSections.forEach(section => {
-                this.searchSectionsOrder += section['ID'] + "-" + section['title'] + "\n"
-            })
-            this.showSearchSectionsDialog = true;
-        },
         async setChapterSectionsOrder() {
             try {
                 const response = await fetch("/api/set-chapter-sections-order", {
@@ -1057,146 +1009,6 @@ const ProjectLayout = defineComponent({
                 Object.keys(this.drawers).map(key => [key, false])
             );
         },
-        handleChatKeydown(e) {
-            if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                if (this.chatPrompt.trim() && !this.isSubmittingPrompt) {
-                    this.submitChatPrompt();
-                }
-            }
-        },
-
-        async submitChatPrompt() {
-            this.isSubmittingPrompt = true;
-            this.abortController = new AbortController();
-            try {
-                const response = await fetch("/api/submit-prompt-to-ai", {
-                    method: "POST",
-                    headers: {
-                        "Content-Type": "application/json",
-                    },
-                    signal: this.abortController.signal,
-                    body: JSON.stringify({
-                        "projectID": this.selectedProjectID,
-                        "prompt": this.chatPrompt,
-                        "model": this.selectedModel,
-                        "oneShotPrompts": this.oneShotPrompts
-                    })
-                });
-
-                if (response.ok) {
-                    this.fetchingChatSectionsToRender = true;
-                    const data = await response.json();
-                    if (data['to_stdout']) {
-                        this.$q.notify({
-                            message: "Response written to stdout",
-                            color: 'green',
-                            position: "top-right"
-                        })
-                    } else if (this.oneShotPrompts) {
-                        localStorage.setItem(data['sectionData']['ID'], 'true');
-                        this.chatSections = [data['sectionData']];
-                    } else {
-                        localStorage.setItem(data['sectionData']['ID'], 'true');
-                        this.chatSections.unshift(data['sectionData']);
-                    }
-                    this.chatPrompt = "";
-                    this.fetchingChatSectionsToRender = false;
-                } else {
-                    const responseText = await response.text();
-                    this.$q.notify({
-                        message: responseText,
-                        color: 'negative',
-                        position: "top-right"
-                    })
-                }
-            } catch (error) {
-                if (error.name === 'AbortError') {
-                    this.$q.notify({
-                        message: 'Prompt cancelled',
-                        color: 'warning',
-                        position: "top-right"
-                    })
-                } else {
-                    console.error(error);
-                }
-            } finally {
-                this.isSubmittingPrompt = false;
-                this.fetchingChatSectionsToRender = false;
-                this.abortController = null;
-                this.$nextTick(() => {
-                    this.$refs.chatInput?.focus();
-                });
-            }
-        },
-        stopChatPrompt() {
-            if (this.abortController) {
-                this.abortController.abort();
-            }
-            fetch('/api/cancel-prompt-to-ai', { method: 'POST' }).catch(error => {
-                console.error('Failed to send cancel request:', error);
-            });
-        },
-        async get_ai_models() {
-            try {
-                const response = await fetch("/api/get-ai-models", {
-                    method: "POST",
-                    headers: {
-                        "Content-Type": "application/json",
-                    },
-                    body: JSON.stringify({})
-                });
-
-                if (response.ok) {
-                    const data = await response.json();
-                    this.ai_models = data['ai_models'];
-                    if (this.ai_models.length !== 0) {
-                        this.getDefaultAiModel();
-                        this.allAiModels = this.ai_models.flatMap(v => v.models.map(m => ({ ...m, vendor: v.vendor })))
-                    }
-                } else {
-                    const responseText = await response.text();
-                    this.$q.notify({
-                        message: responseText,
-                        color: 'negative',
-                        position: "top-right"
-                    })
-                }
-            } catch (error) {
-                console.error(error);
-            }
-        },
-        refreshChatSections() {
-            this.getChatSections()
-        },
-        async clearChat() {
-            try {
-                const response = await fetch("/api/clear-ai-chat-sections", {
-                    method: "POST",
-                    headers: {
-                        "Content-Type": "application/json",
-                    },
-                    body: JSON.stringify(
-                        {
-                            "projectID": this.selectedProjectID
-                        }
-                    )
-                });
-
-                if (response.ok) {
-                    this.chatSections = []
-                } else {
-                    const responseText = await response.text();
-                    this.$q.notify({
-                        message: responseText,
-                        color: 'negative',
-                        position: "top-right"
-                    })
-                }
-            } catch (error) {
-                console.error(error);
-            }
-        },
         async getFresfolioLog() {
             try {
                 const response = await fetch("/api/get-fresfolio-log", {
@@ -1340,9 +1152,6 @@ const ProjectLayout = defineComponent({
                     this.initChecks = await response.json();
                     this.useRAG = this.initChecks['vector_db_exists'];
                     this.ai_api_key_found = this.initChecks['ai_api_key_found'];
-                    if (this.ai_api_key_found) {
-                        this.get_ai_models()
-                    }
                 } else {
                     const responseText = await response.text();
                     this.$q.notify({
@@ -1385,56 +1194,6 @@ const ProjectLayout = defineComponent({
                 console.error(error);
             }
         },
-        getDefaultAiModel() {
-            for (const vendor of this.ai_models) {
-                // iterate every model inside that vendor's "models" array
-                for (const m of vendor.models) {
-                    if (m.default === "yes") {
-                        this.selectedModel = m.model
-                        return
-                    }
-                }
-            }
-            this.selectedModel = null
-        },
-        selectAiModel(model) {
-            this.selectedModel = model;
-            this.showSelectAiModelDialog = false;
-        },
-        setAiModelDefault(vendorName, modelName) {
-            this.selectedModel = modelName;
-            this.ai_models.forEach(v => {
-                v.models.forEach(m => {
-                    m.default = 'no'
-                })
-            })
-            const vendor = this.ai_models.find(v => v.vendor === vendorName)
-            const model = vendor.models.find(m => m.model === modelName)
-            model.default = 'yes'
-            this.showSelectAiModelDialog = false;
-            this.storeAiModels();
-        },
-        async storeAiModels() {
-            try {
-                const response = await fetch("/api/store-ai-models", {
-                    method: "POST",
-                    headers: {
-                        "Content-Type": "application/json",
-                    },
-                    body: JSON.stringify({"ai_models":this.ai_models})
-                });
-
-                if (!response.ok) {
-                    this.$q.notify({
-                        message: "Error storing AI models",
-                        color: 'negative',
-                        position: "top-right"
-                    })
-                }
-            } catch (error) {
-                console.error(error);
-            }
-        }
     },
     async mounted () {
         this.get_notebooks();
@@ -1448,9 +1207,6 @@ const ProjectLayout = defineComponent({
         if (this.monitorTaskTimer) {
             clearInterval(this.monitorTaskTimer);
             this.monitorTaskTimer = null;
-        }
-        if (this.abortController) {
-            this.abortController.abort();
         }
         this.destroyAceEditor();
         window.removeEventListener('keydown', this.todoDrawerKeybinding)
@@ -1515,7 +1271,7 @@ const ProjectLayout = defineComponent({
             />
 
             <q-btn
-                v-if="ai_api_key_found && ai_models.length > 0"
+                v-if="ai_api_key_found && chatModelsAvailable"
                 round
                 class="q-mr-md"
                 color="primary"
@@ -1803,377 +1559,76 @@ const ProjectLayout = defineComponent({
     <!-- TODOS DRAWER END -->
 
     <!-- PROCESSES DRAWER START -->
-    <q-drawer 
-        overlay
-        v-model="drawers.processes" 
-        side='right' 
-        class="app-page-container-color" 
+    <processes-drawer
+        v-model="drawers.processes"
         :width="searchDrawerWidth()"
-    >
-        <div class="col q-px-xl">
-
-            <div class="q-mt-md q-mb-md row items-center justify-between">
-                <div class="row items-center">
-                    <q-btn 
-                        round
-                        color="primary" 
-                        size='sm' 
-                        @click="toggleDrawer('processes')" 
-                        icon="close"
-                    />
-                    <q-btn 
-                        class='q-ml-sm'
-                        round
-                        color="primary" 
-                        size='sm' 
-                        @click="getProcesses()" 
-                        icon="sync"
-                    />
-                    <h3 class="q-ml-md q-ma-none">Processes running</h3>
-                </div>
-            </div>
-
-            <div v-if="processesList.length !== 0" class="bg-transparent">
-                <q-list separator class="app-process-list">
-                    <q-item v-for="(item, itemIDX) in processesList" :key="itemIDX">
-                        <q-item-section avatar>
-                            <q-spinner-dots color="primary" size="1.4em" />
-                        </q-item-section>
-                        <q-item-section>
-                            <q-item-label class="app-main-text-color">
-                                {{item}}
-                            </q-item-label>
-                        </q-item-section>
-                    </q-item>
-                </q-list>
-            </div>
-            <div v-else class="app-main-text-color">
-                No process is currently running
-            </div>
-
-        </div>
-    </q-drawer>
+        :processes="processesList"
+        @refresh="getProcesses"
+    />
     <!-- PROCESSES DRAWER END -->
 
     <!-- SEARCH DRAWER START -->
-    <q-drawer 
-        overlay
-        v-model="drawers.search" 
-        side='right' 
-        class="app-page-container-color" 
+    <search-drawer
+        v-model="drawers.search"
         :width="searchDrawerWidth()"
-    >
-        <div class="col q-px-xl">
-
-            <div class="q-mt-md q-mb-md row items-center justify-between">
-                <div class="row items-center">
-                    <q-btn 
-                        round
-                        color="primary" 
-                        size='sm' 
-                        @click="toggleDrawer('search')" 
-                        icon="close"
-                    />
-                    <h3 class="q-ml-md q-ma-none">Search results</h3>
-                </div>
-                <div>
-                    <q-btn 
-                        color="primary" 
-                        class="q-mr-md"
-                        size='sm' 
-                        @click="getSearchSectionsOrder()" 
-                        label="Sections"
-                    />
-                    <q-btn 
-                        color="primary" 
-                        size='sm' 
-                        @click="clearSearchSections()" 
-                        label="Clear"
-                    />
-                </div>
-            </div>
-
-            <template v-if="searchSections.length" class="q-px-md">
-                <section-card 
-                    v-for="(sectionJSON, index) in searchSections" :key="sectionJSON.projectID + '-' + sectionJSON.ID" 
-                    :section-data="searchSections[index]" 
-                    :expand-section="expandAll"
-                    @delete-section="deleteRenderedSection"
-                    @pin-section="pinSection"
-                    @get-view="getView"
-                    @open-with-ace-editor="openWithAceEditor"
-                    @start-process="startProcess"
-                />
-            </template>
-
-        </div>
-    </q-drawer>
+        :sections="searchSections"
+        :expand-all="expandAll"
+        @clear="clearSearchSections"
+        @delete-section="deleteRenderedSection"
+        @pin-section="pinSection"
+        @get-view="getView"
+        @open-with-ace-editor="openWithAceEditor"
+        @start-process="startProcess"
+    />
     <!-- SEARCH DRAWER END -->
 
 
     <!-- VIEW DRAWER START -->
-    <q-drawer 
-        overlay
-        v-model="drawers.view" 
-        side='right' 
-        class="app-page-container-color" 
+    <view-drawer
+        v-model="drawers.view"
         :width="searchDrawerWidth()"
-    >
-        <div class="col q-px-xl">
-
-            <div class="q-mt-md q-mb-md row items-center justify-between">
-                <div class="row items-center">
-                    <q-btn 
-                        round
-                        color="primary" 
-                        size='sm' 
-                        @click="toggleDrawer('view')" 
-                        icon="close"
-                    />
-                    <h3 class="q-ml-md q-ma-none">Sections view</h3>
-                </div>
-                <q-btn 
-                    color="primary" 
-                    size='sm' 
-                    @click="clearViewSections()" 
-                    label="Clear"
-                />
-            </div>
-
-            <template v-if="viewSections.length" class="q-px-md">
-                <section-card 
-                    v-for="(sectionJSON, index) in viewSections" :key="sectionJSON.projectID + '-' + sectionJSON.ID" 
-                    :section-data="viewSections[index]" 
-                    :expand-section="expandAll"
-                    @delete-section="deleteRenderedSection"
-                    @pin-section="pinSection"
-                    @get-view="getView"
-                    @open-with-ace-editor="openWithAceEditor"
-                    @start-process="startProcess"
-                />
-            </template>
-
-        </div>
-    </q-drawer>
+        :sections="viewSections"
+        :expand-all="expandAll"
+        @clear="clearViewSections"
+        @delete-section="deleteRenderedSection"
+        @pin-section="pinSection"
+        @get-view="getView"
+        @open-with-ace-editor="openWithAceEditor"
+        @start-process="startProcess"
+    />
     <!-- VIEW DRAWER END -->
 
 
     <!-- PINNED DRAWER START -->
-    <q-drawer 
-        overlay
-        v-model="drawers.pinned" 
-        side='right' 
-        class="app-page-container-color" 
+    <pinned-drawer
+        v-model="drawers.pinned"
         :width="searchDrawerWidth()"
-    >
-        <div class="col q-px-xl">
-
-            <div class="q-mt-md q-mb-md row items-center justify-between">
-                <div class="row items-center">
-                    <q-btn 
-                        round
-                        color="primary" 
-                        size='sm' 
-                        @click="toggleDrawer('pinned')" 
-                        icon="close"
-                    />
-                    <h3 class="q-ml-md q-ma-none">Pinned sections</h3>
-                </div>
-                <q-btn 
-                    color="primary" 
-                    size='sm' 
-                    @click="clearPinnedSections()" 
-                    label="Clear"
-                />
-            </div>
-
-            <template v-if="pinnedSections.length" class="q-px-md">
-                <section-card 
-                    v-for="(sectionJSON, index) in pinnedSections" :key="sectionJSON.projectID + '-' + sectionJSON.ID" 
-                    :section-data="pinnedSections[index]" 
-                    :expand-section="expandAll"
-                    @delete-section="deleteRenderedSection"
-                    @pin-section="pinSection"
-                    @get-view="getView"
-                    @open-with-ace-editor="openWithAceEditor"
-                    @start-process="startProcess"
-                />
-            </template>
-
-        </div>
-    </q-drawer>
+        :sections="pinnedSections"
+        :expand-all="expandAll"
+        @clear="clearPinnedSections"
+        @delete-section="deleteRenderedSection"
+        @pin-section="pinSection"
+        @get-view="getView"
+        @open-with-ace-editor="openWithAceEditor"
+        @start-process="startProcess"
+    />
     <!-- PINNED DRAWER END -->
 
     <!-- CHAT DRAWER START -->
-    <q-drawer 
-        overlay
-        v-model="drawers.chat" 
-        side='right' 
-        class="app-page-container-color" 
+    <chat-drawer
+        ref="chatDrawer"
+        v-model="drawers.chat"
         :width="searchDrawerWidth()"
-    >
-        <div class="col q-px-xl">
-
-            <div class="q-mt-md q-mb-md row items-center justify-between">
-                <div class="column">
-                    <div class="row items-center">
-                        <q-btn 
-                            round
-                            color="primary" 
-                            size='sm' 
-                            @click="toggleDrawer('chat')" 
-                            icon="close"
-                        />
-                        <h3 class="q-ml-md q-ma-none">AI chat with:</h3> &nbsp; {{selectedModel}}
-                    </div>
-
-                    <div class="row items-center" style="padding-left:45px;">
-                        <q-checkbox
-                            v-model="oneShotPrompts"
-                            size="sm"
-                            dense
-                            :dark="$q.dark.isActive"
-                            label="One-shot prompts"
-                            color="primary"
-                            keep-color
-                        >
-                            <q-tooltip class="bg-primary" :offset="[10, 10]">
-                                Uncheck to send whole conversations to AI.
-                            </q-tooltip>
-                        </q-checkbox>
-                    </div>
-                </div>
-
-                <div class="row">
-                    <q-btn
-                        v-if="chatSections.length"
-                        round
-                        class="q-mr-md"
-                        icon="cleaning_services"
-                        color="primary"
-                        @click="clearChat"
-                    >
-                        <q-tooltip class="bg-primary" :offset="[10, 10]">
-                            Clear chat
-                        </q-tooltip>
-                    </q-btn>
-                    <q-btn
-                        round
-                        class="q-mr-md"
-                        icon="refresh"
-                        color="primary"
-                        @click="refreshChatSections"
-                    >
-                        
-                        <q-tooltip class="bg-primary" :offset="[10, 10]">
-                            Refresh chat
-                        </q-tooltip>
-                    </q-btn>
-
-                    <q-btn
-                        class="q-mr-md"
-                        label="Select model"
-                        color="primary"
-                        @click="showSelectAiModelDialog=true"
-                    >
-                    </q-btn>
-
-                </div>
-            </div>
-
-            <div class="row q-gutter-xs q-mb-sm">
-                <q-btn
-                    v-for="m in allAiModels"
-                    :key="m.model"
-                    dense
-                    no-caps
-                    size="sm"
-                    class="q-px-sm"
-                    :label="m.name"
-                    :color="selectedModel === m.model ? 'primary' : 'grey-7'"
-                    :outline="selectedModel !== m.model"
-                    :disable="isSubmittingPrompt"
-                    @click="selectedModel = m.model"
-                >
-                    <q-tooltip>
-                        {{ m.vendor }} · in: {{ m.input }} · out: {{ m.output }}
-                    </q-tooltip>
-                </q-btn>
-            </div>
-
-            <div class="prompt-box q-pa-sm q-mb-md">
-                <q-input
-                    ref="chatInput"
-                    v-model="chatPrompt"
-                    type="textarea"
-                    autogrow
-                    dense
-                    :dark="$q.dark.isActive"
-                    borderless
-                    placeholder="User prompt..."
-                    class="prompt-input"
-                    :input-style="{ maxHeight: '200px', overflowY: 'auto' }"
-                    :disable="isSubmittingPrompt"
-                    @keydown="handleChatKeydown"
-                >
-                    <template v-slot:after>
-                        <q-btn
-                            v-if="isSubmittingPrompt"
-                            round
-                            dense
-                            flat
-                            color="negative"
-                            icon="stop"
-                            @click="stopChatPrompt"
-                        />
-                        <q-btn
-                            round
-                            dense
-                            flat
-                            :disable="!chatPrompt.trim() || isSubmittingPrompt"
-                            :loading="isSubmittingPrompt"
-                            :color="chatPrompt.trim() ? 'primary' : 'grey-5'"
-                            icon="send"
-                            @click="submitChatPrompt"
-                        >
-                            <template v-slot:loading>
-                                <q-spinner-dots color="primary" />
-                            </template>
-                        </q-btn>
-                    </template>
-                </q-input>
-            </div>
-
-            <Transition name="fade">
-                <div v-if="fetchingChatSectionsToRender" key="loading" class="app-spinner-container q-mt-xl">
-                    <q-spinner
-                        color="primary"
-                        size="2em"
-                    />
-                    <p class="app-main-text-color">Loading chat, please wait...</p>
-                </div>
-
-                <div v-else key="content">
-                    <template v-if="chatSections.length">
-                        <section-card 
-                            v-for="(sectionJSON, index) in chatSections" :key="sectionJSON.projectID + '-' + sectionJSON.ID" 
-                            :section-data="chatSections[index]" 
-                            :expand-section="expandAll"
-                            @delete-section="deleteRenderedSection"
-                            @pin-section="pinSection"
-                            @get-view="getView"
-                            @open-with-ace-editor="openWithAceEditor"
-                            @start-process="startProcess"
-                        />
-                    </template>
-                    <div v-else>
-                        <p class="app-main-text-color">Chat is empty</p>
-                    </div>
-                </div>
-            </Transition>
-
-        </div>
-    </q-drawer>
+        :project-id="selectedProjectID"
+        :expand-all="expandAll"
+        :ai-api-key-found="ai_api_key_found"
+        @models-loaded="count => chatModelsAvailable = count > 0"
+        @delete-section="deleteRenderedSection"
+        @pin-section="pinSection"
+        @get-view="getView"
+        @open-with-ace-editor="openWithAceEditor"
+        @start-process="startProcess"
+    />
     <!-- CHAT DRAWER END -->
 
 
@@ -2466,29 +1921,6 @@ const ProjectLayout = defineComponent({
             </q-dialog>
             <!--REARRANGE CHAPTER SECTIONS DIALOG END-->
 
-            <!--VIEW SEARCH SECTIONS DIALOG START-->
-            <q-dialog v-model="showSearchSectionsDialog">
-                <q-card class="app-bg-color-5" style="min-width: 700px; max-width: 90vw;">
-                    <q-card-section>
-                        <div class="text-h6">Search sections</div>
-                    </q-card-section>
-
-                    <q-card-section>
-                        <q-input
-                            v-model="searchSectionsOrder"
-                            type="textarea"
-                            autogrow
-                            outlined
-                        />
-                    </q-card-section>
-
-                    <q-card-actions align="right">
-                        <q-btn flat color="secondary" label="Cancel" v-close-popup />
-                    </q-card-actions>
-                </q-card>
-            </q-dialog>
-            <!--VIEW SEARCH SECTIONS DIALOG END-->
-
 
             <!--UPLOAD FILES DIALOG START-->
             <q-dialog v-model="showFileUploaderDialog" persistent>
@@ -2620,95 +2052,6 @@ const ProjectLayout = defineComponent({
                 </q-card>
             </q-dialog>
             <!-- FRESFOLIO LOG VIEWER DIALOG END -->
-
-            <!-- SELECT AI MODEL DIALOG START -->
-            <q-dialog v-model="showSelectAiModelDialog">
-                <q-card style="width: 1200px; max-width: 80vw;" class="model-select-card">
-                    <!-- Header -->
-                    <q-card-section class="row items-center q-py-md bg-primary text-white">
-                        <q-icon name="smart_toy" size="28px" class="q-mr-sm" />
-                        <div class="text-h6">Select AI Model</div>
-                        <q-space />
-                        <q-btn icon="close" flat round dense v-close-popup />
-                    </q-card-section>
-
-                    <q-separator />
-
-                    <!-- Scrollable body -->
-                    <q-card-section class="q-pa-none" style="max-height: 65vh;">
-                        <q-scroll-area style="height: 65vh;">
-                            <q-list class="q-pa-md">
-                                <q-expansion-item
-                                    v-for="vendor in ai_models"
-                                    :key="vendor.vendor"
-                                    group="vendors"
-                                    icon="dns"
-                                    :label="vendor.vendor"
-                                    header-class="text-weight-bold text-capitalize vendor-header"
-                                    class="q-mb-sm vendor-group"
-                                >
-                                    <q-list separator class="q-pl-md q-pb-sm">
-                                        <q-item
-                                            v-for="m in vendor.models"
-                                            :key="m.model"
-                                            clickable
-                                            v-ripple
-                                            :active="selectedModel === m.model"
-                                            active-class="bg-blue-grey-10 text-primary"
-                                            class="model-item rounded-borders q-my-xs"
-                                            @click="selectAiModel(m.model)"
-                                        >
-                                            <q-item-section avatar>
-                                                <q-icon
-                                                    :name="selectedModel === m.model ? 'radio_button_checked' : 'radio_button_unchecked'"
-                                                    :color="selectedModel === m.model ? 'primary' : 'grey-8'"
-                                                />
-                                            </q-item-section>
-
-                                            <q-item-section>
-                                                <q-item-label class="text-weight-medium">{{ m.model }}</q-item-label>
-                                                <q-item-label caption>
-                                                    <q-badge outline color="green" class="q-mr-xs">
-                                                        in {{ m.input }}
-                                                    </q-badge>
-                                                    <q-badge outline color="deep-orange">
-                                                        out {{ m.output }}
-                                                    </q-badge>
-                                                </q-item-label>
-                                            </q-item-section>
-
-                                            <q-item-section side top>
-                                                <q-btn
-                                                    flat
-                                                    round
-                                                    dense
-                                                    :icon="m.default === 'yes' ? 'star' : 'star_border'"
-                                                    :color="m.default === 'yes' ? 'amber' : 'grey-5'"
-                                                    @click.stop="setAiModelDefault(vendor.vendor, m.model)"
-                                                >
-                                                    <q-tooltip>
-                                                        {{ m.default === 'yes' ? 'Default model' : 'Set as default' }}
-                                                    </q-tooltip>
-                                                </q-btn>
-                                            </q-item-section>
-                                        </q-item>
-                                    </q-list>
-                                </q-expansion-item>
-                            </q-list>
-                        </q-scroll-area>
-                    </q-card-section>
-
-                    <q-separator />
-
-                    <!-- Footer -->
-                    <q-card-actions align="right" class="q-pa-md">
-                        <div class="q-mr-auto text-caption text-grey-7" v-if="selectedModel">
-                            Selected as default: <span class="text-weight-medium text-primary">{{ selectedModel }}</span>
-                        </div>
-                    </q-card-actions>
-                </q-card>
-            </q-dialog>
-            <!-- SELECT AI MODEL DIALOG END -->
 
 
             <!-- PAGE FLOATING BUTTONS -->
