@@ -6,6 +6,7 @@ const SectionCard = defineComponent({
         SectionContent
     },
     props: ['sectionData', 'expandSection'],
+    emits: ['delete-section', 'pin-section', 'get-view', 'open-with-ace-editor', 'start-process'],
     data() {
         return {
             isExpanded: true,
@@ -53,13 +54,8 @@ const SectionCard = defineComponent({
         }
     },
     methods: {
-        handleExpansion() {
-            let sectionIsExpanded = localStorage.getItem(this.sectionData['ID'])
-            if (sectionIsExpanded == 'true') {
-                localStorage.setItem(this.sectionData['ID'], 'false')
-            } else {
-                localStorage.setItem(this.sectionData['ID'], 'true')
-            }
+        handleExpansion(expanded) {
+            localStorage.setItem(this.sectionData['ID'], expanded ? 'true' : 'false')
         },
         stageSetSectionTitle() {
             this.newSectionTitle = this.sectionData['title'];
@@ -618,23 +614,17 @@ const SectionCard = defineComponent({
             // Map 'jk' to behave exactly like '<Esc>' during insert mode
             vimApi.map("jk", "<Esc>", "insert");
 
-            // :w → trigger a save (emit an event or call your save method)
-            vimApi.defineEx("write", "w", () => {
-                this.setSectionContent();
-            });
-
-            vimApi.defineEx("wq", "wq", () => {
-                this.setSectionContent();
-            });
-
-            // :q → trigger a close/quit (e.g. navigate away, close a panel)
-            vimApi.defineEx("quit", "q", () => {
-                this.cancelSetSectionContent();
-            });
-
-            vimApi.defineEx("q!", "q!", () => {
-                this.cancelSetSectionContent();
-            });
+            // Vim ex commands are global (shared by all Ace instances on the page),
+            // so attach the actions to this editor and dispatch via cm.ace.
+            this.editorInstance.fresfolioVimActions = {
+                write: () => this.setSectionContent(),
+                wq: () => this.setSectionContent(),
+                quit: () => this.cancelSetSectionContent(),
+            };
+            vimApi.defineEx("write", "w", (cm) => cm.ace.fresfolioVimActions?.write?.());
+            vimApi.defineEx("wq", "wq", (cm) => cm.ace.fresfolioVimActions?.wq?.());
+            vimApi.defineEx("quit", "q", (cm) => cm.ace.fresfolioVimActions?.quit?.());
+            vimApi.defineEx("q!", "q!", (cm) => cm.ace.fresfolioVimActions?.quit?.());
 
             // Force the cursor to the top-left (Line 1, Column 0)
             this.editorInstance.gotoLine(1, 0, true);
@@ -651,6 +641,8 @@ const SectionCard = defineComponent({
             this.editorInstance.resize();
 
             ace.config.loadModule("ace/ext/language_tools", () => {
+                // Editor may have been closed before the module finished loading
+                if (!this.editorInstance) return;
                 this.editorInstance.setOptions({
                     enableSnippets: true,
                     enableBasicAutocompletion: true,
@@ -702,8 +694,9 @@ const SectionCard = defineComponent({
                 vimApi.defineEx("snippet", "snip", (cm, params) => {
                     const content = mySnippets[params.args && params.args[0]];
                     if (content) {
-                        snippetManager.insertSnippet(this.editorInstance, content);
-                        centerCursor();
+                        const targetEditor = cm.ace;
+                        snippetManager.insertSnippet(targetEditor, content);
+                        setTimeout(() => targetEditor.renderer.scrollCursorIntoView(null, 0.5), 0);
                     }
                 });
             });
@@ -778,11 +771,10 @@ const SectionCard = defineComponent({
             switch-toggle-side 
             :label="sectionData.title" 
             header-class="app-card-header"
-            header-style="bg-negative"
             expand-icon-class="app-expansion-icon"
             class="q-mb-sm app-bg-color-3 app-section-card"
             v-model="isExpanded"
-            @click="handleExpansion"
+            @update:model-value="handleExpansion"
         >
 
             <q-separator />

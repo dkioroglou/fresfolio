@@ -173,11 +173,6 @@ const ProjectLayout = defineComponent({
             this.getChapterSections();
             this.closeAllDrawers();
         },
-        computed: {
-            selectedItem() {
-                  return this.notebooks.find(notebook => notebook.notebookID === this.selectedNotebookID);
-            },
-        },
         async getChapterSections() {
             this.fetchedSectionsToRender = false;
             try {
@@ -207,6 +202,7 @@ const ProjectLayout = defineComponent({
                     })
                 }
             } catch (error) {
+                this.fetchedSectionsToRender = true;
                 console.error(error);
             }
         },
@@ -238,6 +234,7 @@ const ProjectLayout = defineComponent({
                     })
                 }
             } catch (error) {
+                this.fetchingChatSectionsToRender = false;
                 console.error(error);
             }
         },
@@ -334,6 +331,7 @@ const ProjectLayout = defineComponent({
                         this.selectedNotebookChapters = this.getNotebookAttribute(this.selectedNotebookIDX, 'chapters')
                     }
                 } else {
+                    this.notebooksFetched = true;
                     this.$q.notify({
                         message: 'Error fetching notebooks.',
                         color: 'negative',
@@ -341,6 +339,7 @@ const ProjectLayout = defineComponent({
                     })
                 }
             } catch (error) {
+                this.notebooksFetched = true;
                 console.error(error);
             }
         },
@@ -499,6 +498,7 @@ const ProjectLayout = defineComponent({
             this.searchSections = this.searchSections.filter(section => section.ID !== sectionID);
             this.pinnedSections = this.pinnedSections.filter(section => section.ID !== sectionID);
             this.chatSections = this.chatSections.filter(section => section.ID !== sectionID);
+            this.viewSections = this.viewSections.filter(section => section.ID !== sectionID);
         },
         pinSection(projectID, sectionID) {
             const sectionPinned = this.pinnedSections.find(section => section.ID === sectionID && section.projectID === projectID);
@@ -564,7 +564,7 @@ const ProjectLayout = defineComponent({
                     this.aceEditorFilePath = relativePath; 
                     this.aceEditorFileTitle = relativePath.slice(relativePath.indexOf('/') + 1)
                     this.initialCode = data['fileContents'];
-                    this.aceEditorMode = this.aceEditorModeMapper[fileJSON['extension']];
+                    this.aceEditorMode = this.aceEditorModeMapper[fileJSON['extension']] || "markdown";
                     this.isMinimized = false;
                     this.$nextTick(() => {
                         this.showAceEditor = true;
@@ -591,7 +591,9 @@ const ProjectLayout = defineComponent({
                     message: 'Any unsaved changes will be lost.',
                     cancel: true,
                 }).onOk(async () => {
-                    this.destroyAceEditor();   // destroy before loading new file
+                    // Close the panel so a fresh container is created; ace.edit()
+                    // would otherwise return the destroyed editor cached on el.env
+                    this.closePanel();
                     await this.loadFileIntoAceEditor(fileJSON);
                 });
             } else {
@@ -605,8 +607,8 @@ const ProjectLayout = defineComponent({
         toggleMinimize() {
             this.isMinimized = !this.isMinimized
             // Ace needs a resize hint when revealed again
-            if (!this.isMinimized && this.editor) {
-            this.$nextTick(() => this.editorInstance.resize())
+            if (!this.isMinimized && this.editorInstance) {
+                this.$nextTick(() => this.editorInstance?.resize())
             }
         },
         toggleExpand() {
@@ -640,21 +642,19 @@ const ProjectLayout = defineComponent({
             // Map 'jk' to behave exactly like '<Esc>' during insert mode
             vimApi.map("jk", "<Esc>", "insert");
 
-            // :w → trigger a save (emit an event or call your save method)
-            vimApi.defineEx("write", "w", () => {
-                this.saveAceEditorContent();           // replace with your save logic
-            });
-
-            // :q → trigger a close/quit (e.g. navigate away, close a panel)
-            vimApi.defineEx("quit", "q", () => {
-                this.closePanel();        // replace with your close logic
-            });
-
-            // :wq → save then quit
-            vimApi.defineEx("wq", "wq", () => {
-                this.saveAceEditorContent();
-                this.closePanel();
-            });
+            // Vim ex commands are global (shared by all Ace instances on the page),
+            // so attach the actions to this editor and dispatch via cm.ace.
+            this.editorInstance.fresfolioVimActions = {
+                write: () => this.saveAceEditorContent(),
+                quit: () => this.closePanel(),
+                wq: () => {
+                    this.saveAceEditorContent();
+                    this.closePanel();
+                },
+            };
+            vimApi.defineEx("write", "w", (cm) => cm.ace.fresfolioVimActions?.write?.());
+            vimApi.defineEx("quit", "q", (cm) => cm.ace.fresfolioVimActions?.quit?.());
+            vimApi.defineEx("wq", "wq", (cm) => cm.ace.fresfolioVimActions?.wq?.());
 
             // Force the cursor to the top-left (Line 1, Column 0)
             this.editorInstance.gotoLine(1, 0, true);
@@ -916,8 +916,6 @@ const ProjectLayout = defineComponent({
 
         },
         async sectionsToPDF(renderPDFFlag) {
-            console.log(this.renderedNotebookName)
-            console.log(this.renderedChapterName)
             try {
                 const response = await fetch("/api/sections-to-pdf", {
                     method: "POST",
@@ -1062,7 +1060,9 @@ const ProjectLayout = defineComponent({
         handleChatKeydown(e) {
             if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
-                this.submitChatPrompt();
+                if (this.chatPrompt.trim() && !this.isSubmittingPrompt) {
+                    this.submitChatPrompt();
+                }
             }
         },
 
@@ -1122,6 +1122,7 @@ const ProjectLayout = defineComponent({
                 }
             } finally {
                 this.isSubmittingPrompt = false;
+                this.fetchingChatSectionsToRender = false;
                 this.abortController = null;
                 this.$nextTick(() => {
                     this.$refs.chatInput?.focus();
@@ -1143,7 +1144,7 @@ const ProjectLayout = defineComponent({
                     headers: {
                         "Content-Type": "application/json",
                     },
-                    body: JSON.stringify()
+                    body: JSON.stringify({})
                 });
 
                 if (response.ok) {
@@ -1203,7 +1204,7 @@ const ProjectLayout = defineComponent({
                     headers: {
                         "Content-Type": "application/json",
                     },
-                    body: JSON.stringify()
+                    body: JSON.stringify({})
                 });
 
                 if (response.ok) {
@@ -1254,31 +1255,41 @@ const ProjectLayout = defineComponent({
             }
         },
         monitorTaskStatus() {
+            if (this.monitorTaskTimer) {
+                clearInterval(this.monitorTaskTimer);
+            }
             this.monitorTaskTimer = setInterval(async () => {
-                const res = await fetch("/api/get-task-status", {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ taskID: this.taskID })
-                });
-                const data = await res.json();
-                if (data.status === 'done' || data.status === 'failed' || data.status === 'unknown') {
+                try {
+                    const res = await fetch("/api/get-task-status", {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ taskID: this.taskID })
+                    });
+                    const data = await res.json();
+                    if (data.status === 'done' || data.status === 'failed' || data.status === 'unknown') {
+                        clearInterval(this.monitorTaskTimer);
+                        this.monitorTaskTimer = null;
+                        this.creatingRag = false;
+                        if (data.status === 'done') {
+                            this.$q.notify({
+                                message: "RAG created",
+                                color: 'green',
+                                position: "top-right"
+                            })
+                        } else {
+                            this.$q.notify({
+                                message: data.error || "RAG creation failed",
+                                color: 'negative',
+                                position: "top-right"
+                            })
+                        }
+                        this.clearTask()
+                    }
+                } catch (error) {
                     clearInterval(this.monitorTaskTimer);
                     this.monitorTaskTimer = null;
-                    if (data.status === 'done') {
-                        this.$q.notify({
-                            message: "RAG created",
-                            color: 'green',
-                            position: "top-right"
-                        })
-                        this.creatingRag = false;
-                    } else {
-                        this.$q.notify({
-                            message: data.error,
-                            color: 'negative',
-                            position: "top-right"
-                        })
-                    }
-                    this.clearTask()
+                    this.creatingRag = false;
+                    console.error(error);
                 }
             }, 5000); // poll every 5s
         },
@@ -1322,7 +1333,7 @@ const ProjectLayout = defineComponent({
                     headers: {
                         "Content-Type": "application/json",
                     },
-                    body: JSON.stringify()
+                    body: JSON.stringify({})
                 });
 
                 if (response.ok) {
@@ -1352,7 +1363,7 @@ const ProjectLayout = defineComponent({
                     headers: {
                         "Content-Type": "application/json",
                     },
-                    body: JSON.stringify()
+                    body: JSON.stringify({})
                 });
 
                 if (response.ok) {
@@ -1434,6 +1445,14 @@ const ProjectLayout = defineComponent({
     },
     beforeUnmount() {
         this.stopPolling(); // prevent memory leaks
+        if (this.monitorTaskTimer) {
+            clearInterval(this.monitorTaskTimer);
+            this.monitorTaskTimer = null;
+        }
+        if (this.abortController) {
+            this.abortController.abort();
+        }
+        this.destroyAceEditor();
         window.removeEventListener('keydown', this.todoDrawerKeybinding)
         window.removeEventListener('keydown', this.aiChatDrawerKeybinding)
     },
@@ -1533,8 +1552,7 @@ const ProjectLayout = defineComponent({
                 dark
                 placeholder="Search"
                 class="col-4 q-mr-sm"
-                @keydown.enter.prevent="searchText && search()"
-                :dense="dense">
+                @keydown.enter.prevent="searchText && search()">
                     <template v-slot:append>
                         <q-icon id="search-bar-icon" name="close" @click="searchText = ''" class="cursor-pointer" />
                     </template>
@@ -1877,7 +1895,7 @@ const ProjectLayout = defineComponent({
 
             <template v-if="searchSections.length" class="q-px-md">
                 <section-card 
-                    v-for="(sectionJSON, index) in searchSections" :key="index" 
+                    v-for="(sectionJSON, index) in searchSections" :key="sectionJSON.projectID + '-' + sectionJSON.ID" 
                     :section-data="searchSections[index]" 
                     :expand-section="expandAll"
                     @delete-section="deleteRenderedSection"
@@ -1924,7 +1942,7 @@ const ProjectLayout = defineComponent({
 
             <template v-if="viewSections.length" class="q-px-md">
                 <section-card 
-                    v-for="(sectionJSON, index) in viewSections" :key="index" 
+                    v-for="(sectionJSON, index) in viewSections" :key="sectionJSON.projectID + '-' + sectionJSON.ID" 
                     :section-data="viewSections[index]" 
                     :expand-section="expandAll"
                     @delete-section="deleteRenderedSection"
@@ -1971,7 +1989,7 @@ const ProjectLayout = defineComponent({
 
             <template v-if="pinnedSections.length" class="q-px-md">
                 <section-card 
-                    v-for="(sectionJSON, index) in pinnedSections" :key="index" 
+                    v-for="(sectionJSON, index) in pinnedSections" :key="sectionJSON.projectID + '-' + sectionJSON.ID" 
                     :section-data="pinnedSections[index]" 
                     :expand-section="expandAll"
                     @delete-section="deleteRenderedSection"
@@ -2138,7 +2156,7 @@ const ProjectLayout = defineComponent({
                 <div v-else key="content">
                     <template v-if="chatSections.length">
                         <section-card 
-                            v-for="(sectionJSON, index) in chatSections" :key="index" 
+                            v-for="(sectionJSON, index) in chatSections" :key="sectionJSON.projectID + '-' + sectionJSON.ID" 
                             :section-data="chatSections[index]" 
                             :expand-section="expandAll"
                             @delete-section="deleteRenderedSection"
@@ -2181,8 +2199,7 @@ const ProjectLayout = defineComponent({
                     <h3 class="q-ml-md q-ma-none">Omilayers viewer</h3>
                 </div>
             </div>
-                <omilayers-renderer :projectid="selectedProjectID" />
-            </div>
+            <omilayers-renderer :projectid="selectedProjectID" />
         </div>
     </q-drawer>
     <!-- OMIRENDERER DRAWER END -->
@@ -2337,7 +2354,7 @@ const ProjectLayout = defineComponent({
                         <!-- SECTIONS AREA -->
                         <div v-else class="q-mt-md">
                             <section-card 
-                                v-for="(sectionJSON, index) in renderedSections" :key="index" 
+                                v-for="(sectionJSON, index) in renderedSections" :key="sectionJSON.projectID + '-' + sectionJSON.ID" 
                                 :section-data="renderedSections[index]" 
                                 :expand-section="expandAll"
                                 @delete-section="deleteRenderedSection"
@@ -2345,7 +2362,7 @@ const ProjectLayout = defineComponent({
                                 @get-view="getView"
                                 @open-with-ace-editor="openWithAceEditor"
                                 @start-process="startProcess"
-                            >
+                            />
                         </div>
                     </div>
 

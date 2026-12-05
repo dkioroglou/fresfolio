@@ -26,8 +26,8 @@ const ProjectsLayout = defineComponent({
         filteredProjects() {
             const query = (this.searchQuery || "").toLowerCase();
             return this.projectsList.filter((project) =>
-                project.name.toLowerCase().includes(query) ||
-                project.description.toLowerCase().includes(query)
+                (project.name || "").toLowerCase().includes(query) ||
+                (project.description || "").toLowerCase().includes(query)
             );
         },
     },
@@ -53,6 +53,8 @@ const ProjectsLayout = defineComponent({
 
                 if (response.ok) {
                     this.showCreateProjectDialog = false;
+                    this.newProjectName = "";
+                    this.newProjectDescription = "";
                     this.$q.notify({
                         message: 'Project created successfully.',
                         color: 'green',
@@ -248,7 +250,7 @@ const ProjectsLayout = defineComponent({
             this.$q.dark.set(savedTheme === 'true')
             localStorage.setItem('darkMode', this.$q.dark.isActive)
         }
-        if (this.projectIdLoad !== "" && this.projectNameLoad !== "") {
+        if (this.projectIdLoad && this.projectNameLoad) {
             this.loadProject(this.projectIdLoad, this.projectNameLoad)
         } else {
             this.getProjects()
@@ -284,7 +286,6 @@ const ProjectsLayout = defineComponent({
                     filled
                     v-model="searchQuery"
                     placeholder="Search projects"
-                    @input="filterProjects"
                     clearable
                     dense
                     style="width:60%"

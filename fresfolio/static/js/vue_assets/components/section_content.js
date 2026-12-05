@@ -2,6 +2,7 @@ const { defineComponent } = Vue;
 
 const SectionContent = defineComponent({
     props: ['cJSON', 'cIDX'],
+    emits: ['get-view', 'open-with-ace-editor', 'start-process'],
     data() {
         return {
             showFigureDialog: false,
@@ -22,7 +23,7 @@ const SectionContent = defineComponent({
             newOmilayerDescription: "",
             newOmilayerFields: [{ name: '', datatype: '' }], // initial row
             datatypeOptions: ['TEXT', 'INTEGER', 'FLOAT'],
-            uploadToSectionRoute: [],
+            uploadFileToOmilayerFields: [],
             uploadToOmilayerRoute: "/api/upload-file-to-omilayer",
             filterQuery: "",
             flatFilesExtensions: ["MD", 
@@ -227,7 +228,7 @@ const SectionContent = defineComponent({
 
                 if (response.ok) {
                     this.$q.notify({
-                        message: "Omilayer created successfully.",
+                        message: "Data inserted successfully.",
                         color: 'green',
                         position: "top-right"
                     })
@@ -349,10 +350,16 @@ const SectionContent = defineComponent({
                         position: "top-right"
                     })
                     this.availableOmilayers = this.availableOmilayers.filter(item => item.name !== fileJSON['layer'])
-                    this.cJSON['html'][fJSONIDX]['layer'] = "";
-                    this.cJSON['html'][fJSONIDX]['nLayers'] = this.cJSON['html'][fJSONIDX]['nLayers'] -1;
-                    this.cJSON['html'][fJSONIDX]['layer_exists'] = 0;
-                    this.cJSON['html'][fJSONIDX]['layerInfo'] = "";
+                    const target = this.cJSON['html'][fJSONIDX];
+                    target['nLayers'] = target['nLayers'] - 1;
+                    // Only reset the rendered table if the deleted layer is the one displayed
+                    if (target['layer'] === fileJSON['layer']) {
+                        target['layer'] = "";
+                        target['layer_exists'] = 0;
+                        target['layerInfo'] = "";
+                        target['columns'] = [];
+                        target['rows'] = [];
+                    }
                 } else {
                     const responseText = await response.text();
                     this.showSetSelectedOmilayerDescriptionDialog = false;
@@ -653,7 +660,7 @@ const SectionContent = defineComponent({
             </div>
         </q-card>
 
-        <q-card dark class="process-card">
+        <q-card v-else dark class="process-card">
           <q-card-section class="q-pa-sm">
                 <div class="row items-center q-mb-xs">
                     <div style="flex: 1; min-width: 0; font-family: 'JetBrains Mono', monospace; font-size: 11px;">Process: {{ fileJSON['title'] }}</div>
@@ -891,7 +898,7 @@ const SectionContent = defineComponent({
 
 
                                     <q-btn round color="negative" size="sm" icon="delete" 
-                                        @click="() => { selectedOmilayersJSON['layer'] = JSON['name']; deleteSelectedLayer(selectedOmilayersJSON, selectedOmilayersIDX); }">
+                                        @click="deleteSelectedLayer({ ...selectedOmilayersJSON, layer: JSON['name'] }, selectedOmilayersIDX)">
                                         <q-tooltip>Delete layer</q-tooltip>
                                     </q-btn>
 
@@ -924,7 +931,7 @@ const SectionContent = defineComponent({
             </q-card-section>
 
             <q-card-section>
-                <q-form @submit.prevent="submitForm">
+                <q-form @submit.prevent="submitNewOmilayer">
                     <div class="full-width">
                         <q-input class="q-mb-md" v-model="newOmilayerName" label="Name" filled />
                     </div>
@@ -981,7 +988,7 @@ const SectionContent = defineComponent({
             </q-card-section>
 
             <q-card-section>
-                <q-form @submit.prevent="submitForm">
+                <q-form @submit.prevent="submitDataToOmilayer">
                     <div v-for="(field, index) in selectedOmilayerColumnsAndDtypes" :key="index" class="row q-col-gutter-md q-mb-sm">
                         <div class="col">
                             <q-input v-model="field.value" :label="field.name" :hint="field.dtype" filled />
@@ -1058,7 +1065,7 @@ const SectionContent = defineComponent({
                     </div>
             </q-card-section>
             <q-card-section>
-                <q-form @submit.prevent="submitForm">
+                <q-form @submit.prevent="submitSetSelectedOmilayerDescription">
                     <div class="full-width">
                         <q-input class="q-mb-md" v-model="selectedOmilayersJSON['layerInfo']" label="Description" filled />
                     </div>
