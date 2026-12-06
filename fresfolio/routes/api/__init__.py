@@ -23,6 +23,21 @@ OSname = system().lower()
 app_tasks_lock = threading.Lock()
 
 
+def _parse_sections_order(sectionsOrderText:str) -> list:
+    """Parses lines like 'ID-title' or 'ID' into a list of unique section IDs, keeping their order."""
+    sectionsIDs = []
+    for section in sectionsOrderText.splitlines():
+        try:
+            if section:
+                if "-" in section:
+                    sectionsIDs.append(int(section.split("-")[0].strip()))
+                else:
+                    sectionsIDs.append(int(section.strip()))
+        except Exception:
+            continue
+    return list(dict.fromkeys(sectionsIDs)) # Remove duplicates and keep order
+
+
 # APP RELATED ROUTES
 #========================
 @apiroutes.route('/api/make-init-checks', methods=['POST'])
@@ -504,19 +519,7 @@ def app_api_set_chapter_sections_order():
         data = request.get_json()
         projectID = data['projectID']
         chapterID = data['chapterID']
-        sectionsOrder = data['sectionsOrder']
-        sectionsOrder = sectionsOrder.splitlines()
-        sectionsIDs = []
-        for section in sectionsOrder:
-            try:
-                if section:
-                    if "-" in section:
-                        sectionsIDs.append(int(section.split("-")[0].strip()))
-                    else:
-                        sectionsIDs.append(int(section.strip()))
-            except Exception:
-                continue
-        sectionsIDs = list(dict.fromkeys(sectionsIDs)) # Remove duplicates and keep order
+        sectionsIDs = _parse_sections_order(data['sectionsOrder'])
         existResult = PUTL.check_which_section_IDs_exist_in_db(projectID, sectionsIDs)
         if not existResult.ok:
             return existResult.message, 400
@@ -529,6 +532,28 @@ def app_api_set_chapter_sections_order():
             if not linked.ok:
                 return linked.message, 400
         return "", 200
+    except Exception:
+        tools.log_traceback()
+        return "Something went wrong", 400
+
+@apiroutes.route('/api/set-chat-sections-order', methods=['POST'])
+def app_api_set_chat_sections_order():
+    try:
+        data = request.get_json()
+        projectID = data['projectID']
+        sectionsIDs = _parse_sections_order(data['sectionsOrder'])
+        ignored = []
+        if sectionsIDs:
+            existResult = PUTL.check_which_section_IDs_exist_in_db(projectID, sectionsIDs)
+            if not existResult.ok:
+                return existResult.message, 400
+            existing = set(existResult.data)
+            ignored = [sID for sID in sectionsIDs if sID not in existing]
+            sectionsIDs = [sID for sID in sectionsIDs if sID in existing]
+        result = AIUTL.chat_sections_order_is_set(projectID, sectionsIDs)
+        if not result.ok:
+            return result.message, 400
+        return jsonify({"ignored": ignored}), 200
     except Exception:
         tools.log_traceback()
         return "Something went wrong", 400
@@ -1135,7 +1160,7 @@ def api_submit_prompt_to_ai():
         response_text = f"{response_note}\n\n{response_text}"
 
     if oneShotPromptsFlag:
-        _ = PUTL.remove_tag_from_sections_ok(projectID, 'ai-chat').data
+        _ = AIUTL.chat_is_cleared(projectID)
 
     today = datetime.today().strftime('%Y-%m-%d')
     new_section_title = f"{ai_model} response on {today}"
@@ -1266,8 +1291,9 @@ def api_clear_ai_chat_sections():
     data = request.get_json()
     projectID = data['projectID']
     try:
-        if not PUTL.remove_tag_from_sections_ok(projectID, 'ai-chat'):
-            return "Error removing tag from sections", 400
+        cleared = AIUTL.chat_is_cleared(projectID)
+        if not cleared.ok:
+            return cleared.message, 400
     except Exception:
         tools.log_traceback()
         return "Error clearing chat sections", 400

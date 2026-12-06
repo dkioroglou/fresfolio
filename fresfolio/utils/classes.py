@@ -28,6 +28,18 @@ VECTORDB = APPDIR.joinpath("fresfolio_vector.duckdb")
 if APPDIR.exists():
     from fresfolio.renderers.html_renderer import HtmlRenderer, PDFRenderer
 
+AI_CHAT_TAG = "ai-chat"
+AI_CHAT_TAG_PATTERN = '%"ai-chat"%'  # matches the tag as stored inside the JSON list
+
+def _ensure_chat_order_table(cursor) -> None:
+    """Creates the table that stores the user defined order of the chat sections."""
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS ai_chat_order(
+    sectionID INTEGER PRIMARY KEY,
+    position INTEGER
+    )
+    """)
+
 class AppINIT:
 
     def __init__(self) -> None:
@@ -796,6 +808,9 @@ class ProjectsUtils:
                     """
                     c.execute(query, (title, json.dumps(tags), content, today))
                     sectionID = c.lastrowid
+                    # A reused section ID must not inherit the chat position of a deleted section.
+                    _ensure_chat_order_table(c)
+                    c.execute("DELETE FROM ai_chat_order WHERE sectionID=(?)", (sectionID,))
                     conn.commit()
         except Exception:
             tools.log_traceback()
@@ -1349,10 +1364,7 @@ class AiUtils(ProjectsUtils):
     def get_chat_sections(self, projectID:str) -> Success[list] | Failure:
         try:
             projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
-            tagResult = self.get_sections_based_on_tag(projectID, "ai-chat", descending=True)
-            if not tagResult.ok:
-                return tagResult
-            sectionsResults = tagResult.data
+            sectionsResults = self._get_chat_rows(projectID, ['id', 'section', 'tags', 'content', 'date'], newest_first=True)
             sections = []
             if sectionsResults:
                 colsMapper = {
@@ -1376,6 +1388,93 @@ class AiUtils(ProjectsUtils):
         except Exception:
             tools.log_traceback()
             return Failure(message="Cannot load chat sections.")
+
+    def _get_chat_rows(self, projectID:str, cols:list, newest_first:bool) -> list:
+        """
+        Returns the requested columns of the chat sections in conversation order
+        (oldest first) or in display order (newest first).
+        Sections placed by the user come first by position, the rest follow by ID.
+        """
+        projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
+        direction = "DESC" if newest_first else "ASC"
+        selectCols = ','.join(f"s.{col}" for col in cols)
+        with contextlib.closing(sqlite3.connect(projectDB)) as conn:
+            with contextlib.closing(conn.cursor()) as c:
+                _ensure_chat_order_table(c)
+                conn.commit()
+                query = f"""
+                SELECT {selectCols} FROM sections s
+                LEFT JOIN ai_chat_order o ON o.sectionID = s.id
+                WHERE s.tags LIKE (?)
+                ORDER BY (o.position IS NULL) {direction}, o.position {direction}, s.id {direction}
+                """
+                c.execute(query, (AI_CHAT_TAG_PATTERN,))
+                return c.fetchall()
+
+    def get_chat_sections_content(self, projectID:str) -> Success[list] | Failure:
+        try:
+            rows = self._get_chat_rows(projectID, ['content'], newest_first=False)
+        except Exception:
+            tools.log_traceback()
+            return Failure(message="Failed to get chat sections")
+        return Success(data=[row[0] for row in rows])
+
+    def chat_sections_order_is_set(self, projectID:str, sectionsIDs:list) -> Success[None] | Failure:
+        """
+        sectionsIDs follows the order shown in the chat drawer (newest first).
+        Listed sections get the 'ai-chat' tag if they do not have it.
+        Chat sections that are not listed lose the 'ai-chat' tag.
+        """
+        try:
+            projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
+            with contextlib.closing(sqlite3.connect(projectDB)) as conn:
+                with contextlib.closing(conn.cursor()) as c:
+                    _ensure_chat_order_table(c)
+                    keep = set(sectionsIDs)
+
+                    c.execute("SELECT id, tags FROM sections WHERE tags LIKE (?)", (AI_CHAT_TAG_PATTERN,))
+                    for sectionID, tags in c.fetchall():
+                        if sectionID in keep:
+                            continue
+                        tagsList = [t for t in json.loads(tags) if t != AI_CHAT_TAG]
+                        c.execute("UPDATE sections SET tags=(?) WHERE id=(?)", (json.dumps(tagsList), sectionID))
+
+                    if sectionsIDs:
+                        placeholders = ','.join('?' for _ in sectionsIDs)
+                        c.execute(f"SELECT id, tags FROM sections WHERE id IN ({placeholders})", sectionsIDs)
+                        for sectionID, tags in c.fetchall():
+                            tagsList = json.loads(tags) if tags else []
+                            if AI_CHAT_TAG not in tagsList:
+                                tagsList.append(AI_CHAT_TAG)
+                                c.execute("UPDATE sections SET tags=(?) WHERE id=(?)", (json.dumps(tagsList), sectionID))
+
+                    c.execute("DELETE FROM ai_chat_order")
+                    total = len(sectionsIDs)
+                    c.executemany(
+                        "INSERT INTO ai_chat_order (sectionID, position) VALUES (?,?)",
+                        [(sID, total - idx) for idx, sID in enumerate(sectionsIDs)]
+                    )
+                conn.commit()
+        except Exception:
+            tools.log_traceback()
+            return Failure(message="Cannot rearrange chat sections")
+        return Success(data=None)
+
+    def chat_is_cleared(self, projectID:str) -> Success[None] | Failure:
+        removed = self.remove_tag_from_sections_ok(projectID, AI_CHAT_TAG)
+        if not removed.ok:
+            return removed
+        try:
+            projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
+            with contextlib.closing(sqlite3.connect(projectDB)) as conn:
+                with contextlib.closing(conn.cursor()) as c:
+                    _ensure_chat_order_table(c)
+                    c.execute("DELETE FROM ai_chat_order")
+                conn.commit()
+        except Exception:
+            tools.log_traceback()
+            return Failure(message="Error clearing chat order")
+        return Success(data=None)
 
     def _clean_section_content(self, text):
         # Remove \begin and \end blocks along with any curly bracket tags

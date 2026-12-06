@@ -34,7 +34,10 @@ const ChatDrawer = defineComponent({
             ai_models: [],
             allAiModels: [],
             selectedModel: "",
-            showSelectAiModelDialog: false
+            showSelectAiModelDialog: false,
+            showRearrangeChatSectionsDialog: false,
+            chatSectionsOrder: "",
+            isSavingChatSectionsOrder: false
         }
     },
     watch: {
@@ -76,6 +79,67 @@ const ChatDrawer = defineComponent({
         },
         removeSection(sectionID) {
             this.chatSections = this.chatSections.filter(section => section.ID !== sectionID);
+        },
+        chatSectionsToOrderText() {
+            // Same "ID-title" format used by the "Rearrange sections" dialog of chapters.
+            return this.chatSections.map(section => section['ID'] + "-" + section['title'] + "\n").join("");
+        },
+        async copyChatSectionsIDs() {
+            const text = this.chatSectionsToOrderText();
+            try {
+                if (window.Quasar && typeof Quasar.copyToClipboard === 'function') {
+                    await Quasar.copyToClipboard(text);
+                } else {
+                    await navigator.clipboard.writeText(text);
+                }
+                this.$q.notify({
+                    message: "Copied " + this.chatSections.length + " section IDs",
+                    color: 'green',
+                    position: "top-right"
+                })
+            } catch (error) {
+                console.error(error);
+                this.notifyError("Failed to copy section IDs");
+            }
+        },
+        rearrangeChatSections() {
+            this.chatSectionsOrder = this.chatSectionsToOrderText();
+            this.showRearrangeChatSectionsDialog = true;
+        },
+        async setChatSectionsOrder() {
+            this.isSavingChatSectionsOrder = true;
+            try {
+                const response = await fetch("/api/set-chat-sections-order", {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                    },
+                    body: JSON.stringify({
+                        "projectID": this.projectId,
+                        "sectionsOrder": this.chatSectionsOrder
+                    })
+                });
+
+                if (response.ok) {
+                    const data = await response.json();
+                    this.showRearrangeChatSectionsDialog = false;
+                    if (data['ignored'] && data['ignored'].length) {
+                        this.$q.notify({
+                            message: "Sections not found and ignored: " + data['ignored'].join(", "),
+                            color: 'warning',
+                            position: "top-right"
+                        })
+                    }
+                    await this.getChatSections();
+                } else {
+                    this.notifyError(await response.text());
+                }
+            } catch (error) {
+                console.error(error);
+                this.notifyError("Something went wrong");
+            } finally {
+                this.isSavingChatSectionsOrder = false;
+            }
         },
         async getChatSections() {
             this.fetchingChatSectionsToRender = true;
@@ -317,6 +381,30 @@ const ChatDrawer = defineComponent({
                         v-if="chatSections.length"
                         round
                         class="q-mr-md"
+                        icon="content_copy"
+                        color="primary"
+                        @click="copyChatSectionsIDs"
+                    >
+                        <q-tooltip class="bg-primary" :offset="[10, 10]">
+                            Copy section IDs
+                        </q-tooltip>
+                    </q-btn>
+                    <q-btn
+                        round
+                        class="q-mr-md"
+                        icon="low_priority"
+                        color="primary"
+                        :disable="isSubmittingPrompt"
+                        @click="rearrangeChatSections"
+                    >
+                        <q-tooltip class="bg-primary" :offset="[10, 10]">
+                            Rearrange sections
+                        </q-tooltip>
+                    </q-btn>
+                    <q-btn
+                        v-if="chatSections.length"
+                        round
+                        class="q-mr-md"
                         icon="cleaning_services"
                         color="primary"
                         @click="clearChat"
@@ -522,6 +610,41 @@ const ChatDrawer = defineComponent({
                 </q-card>
             </q-dialog>
             <!-- SELECT AI MODEL DIALOG END -->
+
+            <!-- REARRANGE CHAT SECTIONS DIALOG START -->
+            <q-dialog v-model="showRearrangeChatSectionsDialog" persistent>
+                <q-card class="app-bg-color-5" style="min-width: 700px; max-width: 90vw;">
+                    <q-card-section>
+                        <div class="text-h6">Edit Chat Sections</div>
+                        <div class="text-caption">
+                            One section per line as "ID-title" or "ID". The top line is the newest message.
+                            Added sections get the "ai-chat" tag. Removed sections lose it.
+                        </div>
+                    </q-card-section>
+
+                    <q-card-section>
+                        <q-input
+                            v-model="chatSectionsOrder"
+                            type="textarea"
+                            autogrow
+                            outlined
+                            autofocus
+                        />
+                    </q-card-section>
+
+                    <q-card-actions align="right">
+                        <q-btn flat color="secondary" label="Cancel" v-close-popup />
+                        <q-btn
+                            flat
+                            color="secondary"
+                            label="Save"
+                            :loading="isSavingChatSectionsOrder"
+                            @click="setChatSectionsOrder"
+                        />
+                    </q-card-actions>
+                </q-card>
+            </q-dialog>
+            <!-- REARRANGE CHAT SECTIONS DIALOG END -->
 
         </div>
     </q-drawer>
