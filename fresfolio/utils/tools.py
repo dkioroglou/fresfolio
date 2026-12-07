@@ -41,13 +41,8 @@ if importlib.util.find_spec("omilayers") is not None:
     from omilayers import Omilayers
     import duckdb
 
-if importlib.util.find_spec("fastembed") is not None:
-    from fastembed import TextEmbedding
-
 APPDIR = Path("~/fresfolio").expanduser()
 APPDB = APPDIR.joinpath("fresfolio.db")
-VECTORDB = APPDIR.joinpath("fresfolio_vector.duckdb")
-APPTASKS = APPDIR.joinpath("fresfolio_tasks.json")
 
 def log_traceback():
     with open(APPDIR.joinpath("fresfolio.log"), 'w') as outf:
@@ -69,7 +64,6 @@ def has_extras():
             "omilayers",
             "docx",
             "pymupdf4llm",
-            "fastembed"
     ]
     modules_installed = [is_module_installed(name) for name in extra_modules]
     if sum(modules_installed) != len(extra_modules):
@@ -603,57 +597,3 @@ def is_flat_file(file_full_path:Path) -> bool:
             "application/json", "application/xml", "application/javascript",
         }
     return False
-
-def create_section_embedding(section: str) -> list:
-    try:
-        # NOTE: fastembed_cache is where fastembed will download the model.
-        embedding_model = TextEmbedding(cache_dir=APPDIR.joinpath("fastembed_cache"))
-        section_embedding = next(embedding_model.embed(section))
-    except Exception:
-        log_traceback()
-        return []
-    return section_embedding.tolist()
-
-def fetch_query_neighbors(query: str, similarity_threshold: float = 0.7) -> dict: 
-    query_embedding = create_section_embedding(query)
-    try:
-        with duckdb.connect(VECTORDB) as con:
-            con.execute("LOAD vss")
-            query = """
-                SELECT
-                    project_id,
-                    section_id,
-                    array_cosine_similarity(embedding, ?::FLOAT[384]) AS similarity
-                FROM sections
-                WHERE array_cosine_similarity(embedding, ?::FLOAT[384]) >= ?
-                ORDER BY similarity DESC
-            """
-            rows = con.execute(
-                query,
-                [query_embedding, query_embedding, similarity_threshold]
-            ).fetchall()
-
-    except Exception:
-        log_traceback()
-        return {}
-    projects: dict[str, list[int]] = {}
-    if rows:
-        for row in rows:
-            project_id, section_id, similarity = row
-            projects.setdefault(project_id, []).append(section_id)
-    return projects
-
-def read_tasks():
-    if not APPTASKS.exists():
-        return {}
-    try:
-        content = APPTASKS.read_text().strip()
-        return json.loads(content) if content else {}
-    except json.JSONDecodeError:
-        return {}
-
-def write_tasks(tasks):
-    # write to a temp file then replace, to avoid leaving a corrupt/partial file
-    tmp_path = APPTASKS.with_suffix(".tmp")
-    tmp_path.write_text(json.dumps(tasks))
-    tmp_path.replace(APPTASKS)

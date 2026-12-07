@@ -6,7 +6,6 @@ from platform import system
 import subprocess
 import json
 from datetime import datetime
-import threading
 from fresfolio.utils import tools
 from fresfolio.utils.classes import ProjectsUtils, AiUtils
 from operator import itemgetter
@@ -19,8 +18,6 @@ apiroutes = Blueprint('apiroutes', __name__)
 PUTL = ProjectsUtils()
 AIUTL = AiUtils()
 OSname = system().lower()
-
-app_tasks_lock = threading.Lock()
 
 
 def _parse_sections_order(sectionsOrderText:str) -> list:
@@ -45,7 +42,6 @@ def app_api_make_init_checks():
     checks = {}
     try:
         checks['ai_api_key_found'] = tools.get_app_setting("ai_api_key") is not None
-        checks['vector_db_exists'] = tools.VECTORDB.exists()
         checks['extras_installed'] = extras_installed
     except Exception:
         tools.log_traceback()
@@ -271,12 +267,6 @@ def app_api_set_section_content():
         newSectionContent = data['newSectionContent']
         # This is a fix for the extra newline Quasar editor sometimes adds.
         newSectionContent = re.sub(r'\n{3,}', '\n\n', newSectionContent)
-        if extras_installed and tools.VECTORDB.exists():
-            threading.Thread(
-                target=AIUTL.store_section_embedding,
-                args=(projectID, sectionID, newSectionContent),
-                daemon=True
-            ).start()
         saved = PUTL.section_content_is_set(projectID, sectionID, newSectionContent)
         if not saved.ok:
             return saved.message, 400
@@ -323,27 +313,10 @@ def app_api_get_sections_for_search():
         projectID = data['projectID']
         query = data['query']
 
-        if query.startswith("@rag"):
-            if extras_installed:
-                rag_term, query_text = query.split(":", 1)
-                query_text = f"Represent this sentence for searching relevant passages: {query_text}"
-                query_text = query_text.strip()
-                similarity_thres = 0.7
-                if "-" in rag_term:
-                    try:
-                        _, thres = rag_term.split("-")
-                        similarity_thres = float(thres.strip())
-                    except Exception:
-                        tools.log_traceback()
-                        return "Could no parse similarity threshold", 400
-                sectionsIDsPerProject = tools.fetch_query_neighbors(query_text, similarity_thres)
-            else:
-                return "Extras not installed", 400
-        else:
-            searchResult = PUTL.get_sections_IDs_based_on_search_bar_query(projectID, query)
-            if not searchResult.ok:
-                return searchResult.message, 400
-            sectionsIDsPerProject = searchResult.data
+        searchResult = PUTL.get_sections_IDs_based_on_search_bar_query(projectID, query)
+        if not searchResult.ok:
+            return searchResult.message, 400
+        sectionsIDsPerProject = searchResult.data
         if not sectionsIDsPerProject:
             return "Search query matched no sections.", 400
         sectionsRendered = []
@@ -381,12 +354,6 @@ def app_api_delete_section():
             sectionInDBDeleted = PUTL.section_in_db_is_deleted(projectID, sectionID).ok
         
         if sectionDirDeleted and sectionInDBDeleted:
-            if extras_installed and tools.VECTORDB.exists():
-                threading.Thread(
-                    target=AIUTL.delete_section_embedding,
-                    args=(projectID, sectionID),
-                    daemon=True
-                ).start()
             return "", 200
         return "Cannot delete section.", 400
     except Exception:
@@ -400,17 +367,6 @@ def app_api_delete_notebook():
         projectID = data['projectID']
         notebookID = data['notebookID']
         sectionsFate = data['sections-fate']
-
-        if sectionsFate != "keep_sections" and extras_installed and tools.VECTORDB.exists():
-            idsResult = PUTL.get_section_ids_for_notebook(projectID, notebookID)
-            if not idsResult.ok:
-                return idsResult.message, 400
-            sections_ids = idsResult.data
-            threading.Thread(
-                target=AIUTL.delete_section_embedding,
-                args=(projectID, sections_ids),
-                daemon=True
-            ).start()
 
         result = PUTL.notebook_is_deleted(projectID, notebookID, keep_sections=(sectionsFate=="keep-sections"))
         if not result.ok:
@@ -427,17 +383,6 @@ def app_api_delete_chapter():
         projectID = data['projectID']
         chapterID = data['chapterID']
         sectionsFate = data['sections-fate']
-
-        if sectionsFate != "keep_sections" and extras_installed and tools.VECTORDB.exists():
-            idsResult = PUTL.get_sections_IDs_for_chapter(projectID, chapterID)
-            if not idsResult.ok:
-                return idsResult.message, 400
-            sections_ids = idsResult.data
-            threading.Thread(
-                target=AIUTL.delete_section_embedding,
-                args=(projectID, sections_ids),
-                daemon=True
-            ).start()
 
         result = PUTL.chapter_is_deleted(projectID, chapterID, keep_sections=(sectionsFate=="keep-sections"))
         if not result.ok:
@@ -488,11 +433,6 @@ def app_api_delete_project():
         result = PUTL.project_is_deleted(projectID)
         if not result.ok:
             return result.message, 400
-        threading.Thread(
-            target=AIUTL.delete_project_embeddings,
-            args=(projectID, ),
-            daemon=True
-        ).start()
         return "", 200
     except Exception:
         tools.log_traceback()
@@ -1204,65 +1144,6 @@ def api_get_frefolio_log():
         with open(logFile, 'r') as inf:
             logContent = inf.read() 
     return jsonify({"log":logContent}), 200
-
-@apiroutes.route('/api/create-rag-for-project', methods=['POST'])
-def api_create_rag_for_project():
-    data = request.get_json()
-    project_id = data['projectID']
-    try:
-        sections = PUTL.get_sections_for_project(project_id)
-    except Exception:
-        tools.log_traceback()
-        return "Failed to get project sections", 400
-
-    task_id = tools.generate_uuid()
-    with app_tasks_lock:
-        tasks = tools.read_tasks()
-        tasks[task_id] = {"status": "running", "error": None}
-        tools.write_tasks(tasks)
-
-    def run_task():
-        try:
-            AIUTL.store_sections_embeddings(sections)
-            with app_tasks_lock:
-                tasks = tools.read_tasks()
-                tasks[task_id]["status"] = "done"
-                tools.write_tasks(tasks)
-        except Exception:
-            tools.log_traceback()
-            with app_tasks_lock:
-                tasks = tools.read_tasks()
-                tasks[task_id]["status"] = "failed"
-                tasks[task_id]["error"] = "Failed to store embeddings"
-                tools.write_tasks(tasks)
-
-    threading.Thread(target=run_task, daemon=True).start()
-    return jsonify({"taskID": task_id}), 200
-
-@apiroutes.route('/api/get-task-status', methods=['POST'])
-def api_get_task_status():
-    data = request.get_json()
-    task_id = data['taskID']
-    with app_tasks_lock:
-        tasks = tools.read_tasks()
-        task = tasks.get(task_id)
-    if task is None:
-        return jsonify({"status": "failed", "error": "No task found"}), 200
-    return jsonify(task), 200
-
-@apiroutes.route('/api/clear-task', methods=['POST'])
-def api_clear_task():
-    data = request.get_json()
-    task_id = data['taskID']
-    try:
-        with app_tasks_lock:
-            tasks = tools.read_tasks()
-            tasks.pop(task_id, None)
-            tools.write_tasks(tasks)
-    except Exception:
-        tools.log_traceback()
-        return "Error clearing task", 400
-    return "", 200
 
 @apiroutes.route('/api/clear-log-traceback', methods=['POST'])
 def api_clear_log_traceback():

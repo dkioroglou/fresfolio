@@ -67,8 +67,6 @@ const ProjectLayout = defineComponent({
             isSaving: false,
             expandAll: false,
             searchText: '',
-            useRAG: false,
-            searchThreshold: 0.7,
             sectionIDToUploadFiles: null,
             uploadToSectionRoute: "/api/upload-files-to-section",
             uploadToSectionFields: [],
@@ -78,10 +76,7 @@ const ProjectLayout = defineComponent({
             chatModelsAvailable: false,
             logViewerContent: "",
             showLogViewer: false,
-            creatingRag: false,
-            initChecks: {},
-            taskID: null,
-            monitorTaskTimer: null
+            initChecks: {}
         }
     },
     methods: {
@@ -396,11 +391,7 @@ const ProjectLayout = defineComponent({
             }
         },
         async search() {
-            if (this.useRAG) {
-                var searchQuery = "@rag-"+this.searchThreshold+":"+this.searchText
-            } else {
-                var searchQuery = this.searchText
-            }
+            const searchQuery = this.searchText;
             try {
                 const response = await fetch("/api/get-sections-for-search", {
                     method: "POST",
@@ -862,109 +853,6 @@ const ProjectLayout = defineComponent({
                 console.error(error);
             }
         },
-        async createProjectRag() {
-            this.creatingRag = true;
-            try {
-                const response = await fetch("/api/create-rag-for-project", {
-                    method: "POST",
-                    headers: {
-                        "Content-Type": "application/json",
-                    },
-                    body: JSON.stringify({
-                        "projectID": this.selectedProjectID, 
-                    })
-                });
-
-                if (response.ok) {
-                    const data = await response.json();
-                    this.taskID = data['taskID'];
-                    this.monitorTaskStatus();
-                } else {
-                    this.creatingRag = false;
-                    const responseText = await response.text();
-                    this.$q.notify({
-                        message: responseText,
-                        color: 'negative',
-                        position: "top-right"
-                    })
-                }
-            } catch (error) {
-                this.creatingRag = false;
-                console.error(error);
-            }
-        },
-        monitorTaskStatus() {
-            if (this.monitorTaskTimer) {
-                clearInterval(this.monitorTaskTimer);
-            }
-            this.monitorTaskTimer = setInterval(async () => {
-                try {
-                    const res = await fetch("/api/get-task-status", {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({ taskID: this.taskID })
-                    });
-                    const data = await res.json();
-                    if (data.status === 'done' || data.status === 'failed' || data.status === 'unknown') {
-                        clearInterval(this.monitorTaskTimer);
-                        this.monitorTaskTimer = null;
-                        this.creatingRag = false;
-                        if (data.status === 'done') {
-                            this.$q.notify({
-                                message: "RAG created",
-                                color: 'green',
-                                position: "top-right"
-                            })
-                        } else {
-                            this.$q.notify({
-                                message: data.error || "RAG creation failed",
-                                color: 'negative',
-                                position: "top-right"
-                            })
-                        }
-                        this.clearTask()
-                    }
-                } catch (error) {
-                    clearInterval(this.monitorTaskTimer);
-                    this.monitorTaskTimer = null;
-                    this.creatingRag = false;
-                    console.error(error);
-                }
-            }, 5000); // poll every 5s
-        },
-        async clearTask() {
-            try {
-                const response = await fetch("/api/clear-task", {
-                    method: "POST",
-                    headers: {
-                        "Content-Type": "application/json",
-                    },
-                    body: JSON.stringify({
-                        "taskID": this.taskID, 
-                    })
-                });
-
-                if (response.ok) {
-                    this.taskID = null;
-                } else {
-                    const responseText = await response.text();
-                    this.$q.notify({
-                        message: responseText,
-                        color: 'negative',
-                        position: "top-right"
-                    })
-                }
-            } catch (error) {
-                this.creatingRag = false;
-                console.error(error);
-            }
-        },
-        incrementThreshold() {
-            this.searchThreshold = Math.min(1, Math.round((this.searchThreshold + 0.1) * 10) / 10);
-        },
-        decrementThreshold() {
-            this.searchThreshold = Math.max(0, Math.round((this.searchThreshold - 0.1) * 10) / 10);
-        },
         async makeInitChecks() {
             try {
                 const response = await fetch("/api/make-init-checks", {
@@ -977,7 +865,6 @@ const ProjectLayout = defineComponent({
 
                 if (response.ok) {
                     this.initChecks = await response.json();
-                    this.useRAG = this.initChecks['vector_db_exists'];
                     this.ai_api_key_found = this.initChecks['ai_api_key_found'];
                 } else {
                     const responseText = await response.text();
@@ -1031,10 +918,6 @@ const ProjectLayout = defineComponent({
     },
     beforeUnmount() {
         this.stopPolling(); // prevent memory leaks
-        if (this.monitorTaskTimer) {
-            clearInterval(this.monitorTaskTimer);
-            this.monitorTaskTimer = null;
-        }
         window.removeEventListener('keydown', this.todoDrawerKeybinding)
         window.removeEventListener('keydown', this.aiChatDrawerKeybinding)
     },
@@ -1139,33 +1022,6 @@ const ProjectLayout = defineComponent({
                         <q-icon id="search-bar-icon" name="close" @click="searchText = ''" class="cursor-pointer" />
                     </template>
             </q-input>
-
-            <div v-if="initChecks.vector_db_exists" class="column mode-column q-mr-sm">
-                <q-checkbox
-                    v-model="useRAG"
-                    size="sm"
-                    dense
-                    dark
-                    label="RAG"
-                    color="primary"
-                    keep-color
-                />
-                <div v-if="useRAG" class="threshold-display row items-center no-wrap">
-                    <span class="threshold-value">{{ searchThreshold.toFixed(1) }}</span>
-                    <div class="row items-center stepper-arrows q-ml-xs">
-                        <q-icon
-                            name="keyboard_arrow_left"
-                            class="cursor-pointer stepper-arrow"
-                            @click="decrementThreshold"
-                        />
-                        <q-icon
-                            name="keyboard_arrow_right"
-                            class="cursor-pointer stepper-arrow"
-                            @click="incrementThreshold"
-                        />
-                    </div>
-                </div>
-            </div>
             <!-- SEARCH BAR END -->
 
             <q-btn color="primary" label="Menu">
@@ -1183,18 +1039,6 @@ const ProjectLayout = defineComponent({
 
                         <q-item clickable v-close-popup @click="getFresfolioLog">
                             <q-item-section>View log</q-item-section>
-                        </q-item>
-
-                        <q-item 
-                            v-if="initChecks.extras_installed" 
-                            clickable 
-                            :disable="creatingRag"
-                            @click="createProjectRag"
-                        >
-                            <q-item-section side v-if="creatingRag">
-                                <q-spinner color="white" size="20px" />
-                            </q-item-section>
-                            <q-item-section>Create RAG</q-item-section>
                         </q-item>
 
                     </q-list>

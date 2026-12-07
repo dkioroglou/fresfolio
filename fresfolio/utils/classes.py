@@ -23,7 +23,6 @@ if extras_installed:
 
 APPDIR = Path("~/fresfolio").expanduser()
 APPDB = APPDIR.joinpath("fresfolio.db")
-VECTORDB = APPDIR.joinpath("fresfolio_vector.duckdb")
 
 if APPDIR.exists():
     from fresfolio.renderers.html_renderer import HtmlRenderer, PDFRenderer
@@ -56,19 +55,7 @@ class AppINIT:
             self.__app_db_initialized,
             self.__projects_dir_initialized
         ]
-
-        extra_conds = [
-            self.__vector_db_initialized
-        ]
-
-        if tools.has_extras():
-            if sum(core_conds) == len(core_conds) and sum(extra_conds) == len(extra_conds):
-                return True
-            return False
-        else:
-            if sum(core_conds) == len(core_conds):
-                return True
-            return False
+        return all(core_conds)
 
     @property
     def __app_dir_initialized(self) -> bool:
@@ -131,33 +118,6 @@ class AppINIT:
             return True
         else:
             print("[OK] app database exists.")
-            return True
-
-    @property
-    def __vector_db_initialized(self) -> bool:
-        if not VECTORDB.exists():
-            try:
-                with duckdb.connect(VECTORDB) as con:
-                    con.execute("INSTALL vss;")
-            except Exception:
-                print("[ERROR] Cannot install vss to vector database.")
-                tools.log_traceback()
-
-            # NOTE: 384 are the embedding dimensions of the default model "bge-small-en-v1.5" that fastembed downloads.
-            # NOTE: to use another model the EMBEDDING_DIMS should be changed.
-            EMBEDDING_DIMS = 384
-            try:
-                with duckdb.connect(VECTORDB) as con:
-                    query = f"CREATE TABLE IF NOT EXISTS sections (project_id TEXT, section_id INTEGER, embedding FLOAT[{EMBEDDING_DIMS}])"
-                    con.execute(query)
-            except Exception:
-                print("[ERROR] Cannot initialize app database.")
-                tools.log_traceback()
-                return False
-            print("[OK] vector database created.")
-            return True
-        else:
-            print("[OK] vector database exists.")
             return True
 
     @property
@@ -1642,119 +1602,3 @@ class AiUtils(ProjectsUtils):
             }
         )
         return Success(data={"to_stdout":to_stdout, "chat_history": chat_history})
-
-    def store_section_embedding(self, project_id:str, section_id:int, section_content:str) -> Success[None] | Failure:
-        titleResult = self.get_section_title(project_id, section_id)
-        if not titleResult.ok:
-            return titleResult
-        try:
-            section_content_clean = self._clean_section_content(section_content)
-            section_content = f"# {titleResult.data}\n\n{section_content_clean}"
-            section_embedding = tools.create_section_embedding(section_content)
-        except Exception:
-            tools.log_traceback()
-            return Failure(message="Cannot create section embedding")
-        if not section_embedding:
-            return Failure(message="Cannot create section embedding")
-        
-        try:
-            with duckdb.connect(VECTORDB) as con:
-                exists = con.execute(
-                    "SELECT 1 FROM sections WHERE project_id = ? AND section_id = ? LIMIT 1",
-                    [project_id, section_id]
-                ).fetchone()
-                if exists:
-                    con.execute(
-                        "UPDATE sections SET embedding = ? WHERE project_id = ? AND section_id = ?",
-                        [section_embedding, project_id, section_id]
-                    )
-                else:
-                    con.execute(
-                        "INSERT INTO sections (project_id, section_id, embedding) VALUES (?,?,?)",
-                        [project_id, section_id, section_embedding]
-                    )
-        except Exception:
-            tools.log_traceback()
-            return Failure(message="Cannot store section embedding")
-        return Success(data=None)
-
-    def delete_section_embedding(self, project_id: str, section_id: int | list[int]) -> Success[None] | Failure:
-        try:
-            section_ids = section_id if isinstance(section_id, list) else [section_id]
-            with duckdb.connect(VECTORDB) as con:
-                placeholders = ", ".join("?" for _ in section_ids)
-                con.execute(
-                    f"DELETE FROM sections WHERE project_id = ? AND section_id IN ({placeholders})",
-                    [project_id, *section_ids]
-                )
-        except Exception:
-            tools.log_traceback()
-            return Failure(message="Cannot delete section embedding")
-        return Success(data=None)
-
-    def delete_project_embeddings(self, project_id: str) -> Success[None] | Failure:
-        try:
-            with duckdb.connect(VECTORDB) as con:
-                con.execute(
-                    "DELETE FROM sections WHERE project_id = ?",
-                    [project_id]
-                )
-        except Exception:
-            tools.log_traceback()
-            return Failure(message="Cannot delete project embeddings")
-        return Success(data=None)
-
-    def store_sections_embeddings(self, sections: list[dict]) -> Success[None] | Failure:
-        """
-        sections: list of [project_id, section_id, section_title, section_content]
-        Returns Success only if all sections were stored successfully.
-        """
-        all_ok = True
-
-        try:
-            with duckdb.connect(VECTORDB) as con:
-                for entry in sections:
-                    try:
-                        project_id = entry['project_id']
-                        section_id = entry['section_id']
-                        section_title = entry['title']
-                        section_content = entry['content']
-                        section_tags = ','.join(json.loads(entry['tags']))
-
-                        section_content_clean = self._clean_section_content(section_content)
-                        full_content = f"Title: {section_title}\nKeywords: {section_tags}\n\n{section_content_clean}"
-                        section_embedding = tools.create_section_embedding(full_content)
-
-                        if len(section_embedding) == 0:
-                            tools.log_traceback()
-                            all_ok = False
-                            continue
-
-                        exists = con.execute(
-                            "SELECT 1 FROM sections WHERE project_id = ? AND section_id = ? LIMIT 1",
-                            [project_id, section_id]
-                        ).fetchone()
-
-                        if exists:
-                            con.execute(
-                                "UPDATE sections SET embedding = ? WHERE project_id = ? AND section_id = ?",
-                                [section_embedding, project_id, section_id]
-                            )
-                        else:
-                            con.execute(
-                                "INSERT INTO sections (project_id, section_id, embedding) VALUES (?, ?, ?)",
-                                [project_id, section_id, section_embedding]
-                            )
-
-                    except Exception:
-                        tools.log_traceback()
-                        all_ok = False
-                        continue
-
-        except Exception:
-            tools.log_traceback()
-            return Failure(message="Failed to store embeddings")
-
-        if not all_ok:
-            return Failure(message="Failed to store embeddings for one or more sections")
-        return Success(data=None)
