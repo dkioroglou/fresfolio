@@ -1,9 +1,28 @@
 import SectionContent from '/static/js/vue_assets/components/section_content.js'
+import AceEditor from '/static/js/vue_assets/components/ace_editor.js'
 const { ref, defineComponent } = Vue;
+
+// Custom snippets for the section editor (tab triggers and ':snip <name>' in Vim mode)
+const SECTION_SNIPPETS = {
+    link:  "[${1:name}](${2:url})",
+    files: "\\begin{files}\nfile: ${1:path}\ncaption:\n\\end{files}",
+    table: "\\begin{table}\n${1:table}\n\\end{table}",
+    figures: "\\begin{figures}\nfigure: ${1:path}\ncaption:\n\\end{figures}",
+    process: "\\begin{process}\ntitle:NA\nconda:NA\nworkdir: ${1:path}\nscript:\n\\end{process}",
+    noteblue: "\\begin{note}[blue]\n${1:note}\n\\end{note}",
+    notered: "\\begin{note}[red]\n${1:note}\n\\end{note}",
+    notegreen: "\\begin{note}[green]\n${1:note}\n\\end{note}",
+    fold: "\\begin{fold}[Fold name]\n${1:content}\n\\end{fold}",
+    aifold: "\\ais\n${1:content}\n\\aie",
+    code: "```\n${1:code}\n```",
+    math: "$$\n${1:equation}\n$$",
+    leftarrow: " ⟶ "
+};
 
 const SectionCard = defineComponent({
     components: {
-        SectionContent
+        SectionContent,
+        AceEditor
     },
     props: ['sectionData', 'expandSection'],
     emits: ['delete-section', 'pin-section', 'get-view', 'open-with-ace-editor', 'start-process'],
@@ -15,7 +34,7 @@ const SectionCard = defineComponent({
             showEditor: false,
             aceEditorMode: "markdown",
             sectionContentFetched: true,
-            editorInstance: null,
+            editorKey: 0,
             qEditorContent: "",
             selectedSectionDirectoryTreeData: [],
             showSectionDirectoryTreeDialog: false,
@@ -29,6 +48,7 @@ const SectionCard = defineComponent({
 
         return {
             sectionEditorRef,
+            aceSnippets: SECTION_SNIPPETS,
             onPaste (evt) {
                 // QUASAR's solution for pasting plain text
                 if (evt.target.nodeName === 'INPUT') return
@@ -82,16 +102,14 @@ const SectionCard = defineComponent({
                     const data = await response.json();
                     this.qEditorContent = data['sectionRawContent']
                     this.sectionContentFetched = true;
-                    if (this.editorInstance != null) {
+                    if (this.showEditor) {
                         this.$q.dialog({
                             title: 'Close open section editor?',
                             message: 'Any unsaved changes will be lost.',
                             cancel: true,
-                        }).onOk(async () => {
-                            this.destroyAceEditor();   // destroy before loading new file
-                            this.$nextTick(() => {
-                                this.showEditor = true;
-                            })
+                        }).onOk(() => {
+                            // Changing the key mounts a fresh editor with the new content
+                            this.editorKey++;
                         });
                     } else {
                         this.$nextTick(() => {
@@ -152,9 +170,11 @@ const SectionCard = defineComponent({
         cancelSetSectionContent() {
             this.showEditor = false;
             this.qEditorContent = "";
-            this.destroyAceEditor();
         },
         async setSectionContent() {
+            const sectionEditor = this.$refs.sectionAceEditor;
+            if (!sectionEditor) return;
+            const newSectionContent = sectionEditor.getValue();
             try {
                 const response = await fetch("/api/set-section-content", {
                     method: "POST",
@@ -165,7 +185,7 @@ const SectionCard = defineComponent({
                         {
                             "projectID": this.sectionData['projectID'], 
                             "sectionID": this.sectionData['ID'],
-                            "newSectionContent": this.editorInstance.getValue()
+                            "newSectionContent": newSectionContent
                         }
                     )
                 });
@@ -174,11 +194,9 @@ const SectionCard = defineComponent({
                     const data = await response.json();
                     this.sectionData['content'] = data['sectionData']['content']
                     this.showEditor = false;
-                    this.destroyAceEditor();
                 } else {
                     const responseText = await response.text();
                     this.showEditor = false;
-                    this.destroyAceEditor();
                     this.$q.notify({
                         message: responseText,
                         color: 'negative',
@@ -587,132 +605,6 @@ const SectionCard = defineComponent({
         startProcess(fileJSON) {
             this.$emit('start-process', fileJSON)
         },
-        initAceEditor() {
-            // Initialize using the Vue ref instead of document.getElementById
-            this.editorInstance = ace.edit(this.$refs.aceEditor);
-
-            // Set themes and modes if you brought them in via Flask static
-            this.editorInstance.setTheme("ace/theme/dracula");
-            this.editorInstance.session.setMode("ace/mode/"+this.aceEditorMode);
-
-            this.editorInstance.setOption("fontSize", "14px");
-            
-            // Remove vertical line that marks 80 characters width
-            this.editorInstance.setOption("showPrintMargin", false);
-
-            // Enable text wrap
-            this.editorInstance.setOption("wrap", true);
-            this.editorInstance.session.setUseWrapMode(true);
-
-            // Set the initial value
-            this.editorInstance.setValue(this.qEditorContent, -1); // -1 moves cursor to the start
-
-            // Activate vim mode
-            this.editorInstance.setKeyboardHandler("ace/keyboard/vim")
-            // Access the Vim extension core
-            const vimApi = ace.require("ace/keyboard/vim").CodeMirror.Vim;
-            // Map 'jk' to behave exactly like '<Esc>' during insert mode
-            vimApi.map("jk", "<Esc>", "insert");
-
-            // Vim ex commands are global (shared by all Ace instances on the page),
-            // so attach the actions to this editor and dispatch via cm.ace.
-            this.editorInstance.fresfolioVimActions = {
-                write: () => this.setSectionContent(),
-                wq: () => this.setSectionContent(),
-                quit: () => this.cancelSetSectionContent(),
-            };
-            vimApi.defineEx("write", "w", (cm) => cm.ace.fresfolioVimActions?.write?.());
-            vimApi.defineEx("wq", "wq", (cm) => cm.ace.fresfolioVimActions?.wq?.());
-            vimApi.defineEx("quit", "q", (cm) => cm.ace.fresfolioVimActions?.quit?.());
-            vimApi.defineEx("q!", "q!", (cm) => cm.ace.fresfolioVimActions?.quit?.());
-
-            // Force the cursor to the top-left (Line 1, Column 0)
-            this.editorInstance.gotoLine(1, 0, true);
-            
-            // Clear selection to prevent the whole text from being highlighted
-            this.editorInstance.clearSelection();
-
-            // Force HTML focus onto the editor
-            this.editorInstance.focus();
-
-            // Optional: Resize handler to ensure it fits perfectly inside Quasar's card
-            this.editorInstance.setOption("scrollPastEnd", 0.2);   // allow scrolling a bit past the last line
-            this.editorInstance.renderer.setScrollMargin(0, 10);   // 10px padding at the bottom
-            this.editorInstance.resize();
-
-            ace.config.loadModule("ace/ext/language_tools", () => {
-                // Editor may have been closed before the module finished loading
-                if (!this.editorInstance) return;
-                this.editorInstance.setOptions({
-                    enableSnippets: true,
-                    enableBasicAutocompletion: true,
-                    enableLiveAutocompletion: false,
-                });
-
-                this.editorInstance.commands.addCommand({
-                    name: "triggerAutocomplete",
-                    bindKey: { win: "Ctrl-l", mac: "Ctrl-l" },   // or "Ctrl-Space", "Alt-N", ...
-                    exec: (editor) => editor.execCommand("startAutocomplete"),
-                });
-
-                const snippetManager = ace.require("ace/snippets").snippetManager;
-
-                // Custom snippets
-                const mySnippets = {
-                    link:  "[${1:name}](${2:url})",
-                    files: "\\begin{files}\nfile: ${1:path}\ncaption:\n\\end{files}",
-                    table: "\\begin{table}\n${1:table}\n\\end{table}",
-                    figures: "\\begin{figures}\nfigure: ${1:path}\ncaption:\n\\end{figures}",
-                    process: "\\begin{process}\ntitle:NA\nconda:NA\nworkdir: ${1:path}\nscript:\n\\end{process}",
-                    noteblue: "\\begin{note}[blue]\n${1:note}\n\\end{note}",
-                    notered: "\\begin{note}[red]\n${1:note}\n\\end{note}",
-                    notegreen: "\\begin{note}[green]\n${1:note}\n\\end{note}",
-                    fold: "\\begin{fold}[Fold name]\n${1:content}\n\\end{fold}",
-                    aifold: "\\ais\n${1:content}\n\\aie",
-                    code: "```\n${1:code}\n```",
-                    math: "$$\n${1:equation}\n$$",
-                    leftarrow: " ⟶ "
-                };
-
-                snippetManager.register(
-                    Object.entries(mySnippets).map(([name, content]) => ({
-                        name,
-                        tabTrigger: name,
-                        content,
-                    })),
-                    this.aceEditorMode
-                );
-
-                const centerCursor = () => {
-                    setTimeout(() => this.editorInstance.renderer.scrollCursorIntoView(null, 0.5), 0);
-                };
-
-                this.editorInstance.commands.on("afterExec", (e) => {
-                    if (e.command.name === "expandSnippet") centerCursor();
-                });
-
-                vimApi.defineEx("snippet", "snip", (cm, params) => {
-                    const content = mySnippets[params.args && params.args[0]];
-                    if (content) {
-                        const targetEditor = cm.ace;
-                        snippetManager.insertSnippet(targetEditor, content);
-                        setTimeout(() => targetEditor.renderer.scrollCursorIntoView(null, 0.5), 0);
-                    }
-                });
-            });
-
-        },
-        destroyAceEditor() {
-            if (this.editorInstance) {
-                this.editorInstance.destroy();
-                this.editorInstance = null;
-            }
-        },
-        onAfterEnter(el) {
-            if (el.classList.contains('section-ace-editor') && this.$refs.aceEditor) {
-                this.initAceEditor();
-        }
-    },
     },
     watch: {
         expandSection(newVal) {
@@ -935,7 +827,7 @@ const SectionCard = defineComponent({
 
 
                     <!-- SECTION BODY START -->
-                    <Transition name="fade" mode="out-in" @enter="onAfterEnter">
+                    <Transition name="fade" mode="out-in">
                         <!-- LOADING -->
                         <div v-if="!sectionContentFetched" key="loading" class="app-spinner-container q-mt-xl">
                             <q-spinner size="2em" />
@@ -945,7 +837,18 @@ const SectionCard = defineComponent({
                         <!-- SECTION EDITOR -->
                         <div v-else-if="showEditor" key="editor" class="section-ace-editor app-bg-color-5" style="height:400px;">
                             <div style="display: flex; flex-direction: column; height:400px;">
-                                <div ref="aceEditor" class="section-ace-editor__inner"></div>
+                                <ace-editor
+                                    ref="sectionAceEditor"
+                                    :key="editorKey"
+                                    :content="qEditorContent"
+                                    :mode="aceEditorMode"
+                                    theme="dracula"
+                                    :snippets="aceSnippets"
+                                    style="flex: 1; width: 100%; min-height: 0;"
+                                    @save="setSectionContent"
+                                    @save-and-quit="setSectionContent"
+                                    @quit="cancelSetSectionContent"
+                                />
                             </div>
                         </div>
 
