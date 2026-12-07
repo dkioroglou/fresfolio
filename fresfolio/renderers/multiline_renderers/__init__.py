@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 from fresfolio.renderers.inline_renderers import InlineRenderers, PDFInlineRenderers
 from fresfolio.utils import tools
 import json
@@ -24,6 +25,18 @@ def pass_line_through_PDF_inline_renderers(line:str) -> str:
         render = getattr(PDF_inline_renderers, method)
         line = render(line)
     return line
+
+
+_CODE_LANGUAGE_REGEX = re.compile(r'^[a-z0-9_+#.\-]{1,30}$')
+
+def _normalize_code_language(language) -> str | None:
+    """Returns a safe, lower-case language name or None if no valid language is given."""
+    if not language:
+        return None
+    language = str(language).strip().lower()
+    if _CODE_LANGUAGE_REGEX.match(language):
+        return language
+    return None
 
 
 class HtmlParagraphTag:
@@ -74,24 +87,46 @@ class PDFParagraphTag:
 
 class HtmlCodeTag:
 
-    def __init__(self, lines:list):
+    def __init__(self, lines:list, language:str|None=None):
         self.lines = lines
-        self.open_tag = '<pre class="app-pre">'
-        self.close_tag = "</pre>"
+        self.language = _normalize_code_language(language)
 
     def render_lines(self) -> str: 
-        escaped = [html.escape(line) for line in self.lines]
-        return self.open_tag + "\n".join(escaped) + self.close_tag
+        code = html.escape("\n".join(self.lines))
+        if self.language:
+            lang = html.escape(self.language, quote=True)
+            label = f'<span class="app-code-block__lang">{lang}</span>'
+            pre = (
+                '<pre class="app-pre app-pre--highlighted">'
+                f'<code class="app-code" data-language="{lang}">{code}</code>'
+                '</pre>'
+            )
+        else:
+            label = ''
+            pre = f'<pre class="app-pre"><code class="app-code">{code}</code></pre>'
+        toolbar = (
+            '<div class="app-code-block__toolbar">'
+            f'{label}'
+            '<button type="button" class="app-code-copy-btn" title="Copy code" aria-label="Copy code">'
+            '<span class="material-icons">content_copy</span>'
+            '</button>'
+            '</div>'
+        )
+        return f'<div class="app-code-block">{toolbar}{pre}</div>'
 
 class PDFCodeTag:
 
-    def __init__(self, lines:list):
+    def __init__(self, lines:list, language:str|None=None):
         self.lines = lines
-        self.open_tag = '```'
-        self.close_tag = "```"
+        language = _normalize_code_language(language)
+        # Typst language tags are plain identifiers (e.g. "c++" is not valid).
+        self.language = language if language and re.fullmatch(r'[a-z0-9_\-]+', language) else ''
+        # The fence must be longer than any run of backticks inside the code.
+        longest_run = max((len(run) for line in self.lines for run in re.findall(r'`+', line)), default=0)
+        self.fence = '`' * max(3, longest_run + 1)
 
     def render_lines(self) -> str: 
-        return self.open_tag+"\n".join(self.lines)+"\n"+self.close_tag
+        return self.fence + self.language + "\n" + "\n".join(self.lines) + "\n" + self.fence
 
 
 class HtmlListTag:

@@ -1,5 +1,23 @@
 const { defineComponent } = Vue;
 
+function highlightCodeBlocks(el) {
+    if (typeof hljs === 'undefined') return; // CDN not reachable: keep plain rendering
+    const codeElements = el.querySelectorAll('code[data-language]');
+    for (const codeEl of codeElements) {
+        if (codeEl.dataset.highlighted === 'yes') continue;
+        const language = codeEl.dataset.language;
+        if (!language || !hljs.getLanguage(language)) continue;
+        try {
+            const result = hljs.highlight(codeEl.textContent, { language: language, ignoreIllegals: true });
+            codeEl.innerHTML = result.value;
+            codeEl.classList.add('hljs');
+            codeEl.dataset.highlighted = 'yes';
+        } catch (error) {
+            console.error(error);
+        }
+    }
+}
+
 const SectionContent = defineComponent({
     props: ['cJSON', 'cIDX'],
     emits: ['get-view', 'open-with-ace-editor', 'start-process'],
@@ -376,12 +394,45 @@ const SectionContent = defineComponent({
 
         },
         delegateViewClick(event) {
+            const copyBtn = event.target.closest(".app-code-copy-btn");
+            if (copyBtn) {
+                this.copyCodeBlock(copyBtn);
+                return;
+            }
+
             const el = event.target.closest("action-link");
             if (!el) return;
 
             const args = el.getAttribute("data-args");
             const parsedArgs = args ? args.split(",").map(a => a.trim()) : [];
             this.$emit('get-view', parsedArgs)
+        },
+        async copyCodeBlock(button) {
+            const codeEl = button.closest(".app-code-block")?.querySelector("pre code");
+            if (!codeEl) return;
+            const text = codeEl.textContent;
+            try {
+                if (typeof Quasar !== 'undefined' && Quasar.copyToClipboard) {
+                    await Quasar.copyToClipboard(text);
+                } else {
+                    await navigator.clipboard.writeText(text);
+                }
+                const icon = button.querySelector(".material-icons");
+                if (icon) {
+                    icon.textContent = "check";
+                    clearTimeout(button._resetIconTimer);
+                    button._resetIconTimer = setTimeout(() => {
+                        icon.textContent = "content_copy";
+                    }, 1500);
+                }
+            } catch (error) {
+                console.error(error);
+                this.$q.notify({
+                    message: "Failed to copy code",
+                    color: 'negative',
+                    position: "top-right"
+                })
+            }
         },
         openWithAceEditor(fileJSON) {
             this.$emit('open-with-ace-editor', fileJSON)
@@ -465,6 +516,14 @@ const SectionContent = defineComponent({
     created() {
     },
     directives: {
+        'highlight-code': {
+            mounted(el) {
+                highlightCodeBlocks(el);
+            },
+            updated(el) {
+                highlightCodeBlocks(el);
+            },
+        },
         'render-katex': {
             mounted(el) {
                 let mathElements = el.getElementsByClassName('katex-math-inline');
@@ -790,7 +849,7 @@ const SectionContent = defineComponent({
 
 
 <div v-else>
-    <span v-html="cJSON['html']" v-render-katex @click="delegateViewClick"></span>
+    <span v-html="cJSON['html']" v-render-katex v-highlight-code @click="delegateViewClick"></span>
 </div>
 
     <!-- SHOW FIGURE DIALOG START -->

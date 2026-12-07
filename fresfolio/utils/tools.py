@@ -552,7 +552,7 @@ def get_ai_response(ai_model: str, conversation_history: list) -> dict:
     \end{table}
     - Separate all columns with a comma.
     - Do not use commas inside column values.
-    3. IF you include programming code, use standard Markdown code blocks without specifying the language name.
+    3. IF you include programming code, use standard Markdown code blocks and write the language name right after the opening three backticks (for example: ```python).
     4. IF you include mathematical equations, wrap them in double dollar signs on separate lines:
     $$
     [EQUATION]

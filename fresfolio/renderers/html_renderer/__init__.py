@@ -24,6 +24,10 @@ from fresfolio.renderers.multiline_renderers import (HtmlParagraphTag,
                                                     PDFProcessTag
                                                     )
 
+# Opening code fence with an optional language, e.g. ``` or ```python or ```c++
+CODE_FENCE_REGEX = re.compile(r'^```\s*([A-Za-z0-9_+#.\-]*)\s*$')
+
+
 class HtmlRenderer:
 
     def __init__(self, projectID:str, projectName:str, section_content:str):
@@ -42,9 +46,9 @@ class HtmlRenderer:
         self.currentTableIDX = 1 # used for enumerating tables
         self.currentFigureIDX = 1 # used for enumerating figures
         self.currentProcessIDX = 1 # used for enumerating processes
+        # Code fences are handled separately because they can carry a language.
         self.toggle_tags = {
-                            '$$': 'math',
-                            '```': 'code'
+                            '$$': 'math'
                             }
         self.html_tags = {
                 "paragraph": HtmlParagraphTag,
@@ -205,6 +209,30 @@ class HtmlRenderer:
             line = line.strip()
             line = self.replace_crossrefs(line)
 
+            # Inside a code block every line is kept verbatim until the closing fence.
+            if self.begin_tag == 'code':
+                if line == '```' or line == '\\end{code}':
+                    self.end_tag = 'code'
+                    if self.buffer:
+                        self._flush_buffer
+                    else:
+                        # Empty code block: nothing to render, just close it.
+                        self.bufferRaw = []
+                        self.begin_tag = None
+                        self.end_tag = None
+                        self.tag_args = None
+                else:
+                    self.buffer.append(rawLine)
+                continue
+
+            # Opening code fence with an optional language (``` or ```python).
+            code_fence_match = CODE_FENCE_REGEX.match(line)
+            if code_fence_match:
+                self._check_for_improper_closing_of_multiline_block
+                self.begin_tag = 'code'
+                self.tag_args = code_fence_match.group(1).lower() or None
+                continue
+
             render_file_match = re.match(r'\\render{(.+)}', line)
             if render_file_match:
                 projectDir, _ = tools.get_paths_for_project_dir_and_db(self.projectID)
@@ -337,9 +365,9 @@ class PDFRenderer:
         self.list_buffer = []
         self.currentTableIDX = 1 # used for enumerating tables
         self.currentFigureIDX = 1 # used for enumerating figures
+        # Code fences are handled separately because they can carry a language.
         self.toggle_tags = {
-                            '$$': 'math',
-                            '```': 'code'
+                            '$$': 'math'
                             }
         self.pdf_tags = {
                 "paragraph": PDFParagraphTag,
@@ -490,6 +518,30 @@ class PDFRenderer:
             else:
                 line = line.strip()
             line = self.replace_crossrefs(line)
+
+            # Inside a code block every line is kept verbatim until the closing fence.
+            if self.begin_tag == 'code':
+                if line == '```' or line == '\\end{code}':
+                    self.end_tag = 'code'
+                    if self.buffer:
+                        self._flush_buffer
+                    else:
+                        # Empty code block: nothing to render, just close it.
+                        self.bufferRaw = []
+                        self.begin_tag = None
+                        self.end_tag = None
+                        self.tag_args = None
+                else:
+                    self.buffer.append(rawLine)
+                continue
+
+            # Opening code fence with an optional language (``` or ```python).
+            code_fence_match = CODE_FENCE_REGEX.match(line)
+            if code_fence_match:
+                self._check_for_improper_closing_of_multiline_block
+                self.begin_tag = 'code'
+                self.tag_args = code_fence_match.group(1).lower() or None
+                continue
 
             render_file_match = re.match(r'\\render{(.+)}', line)
             if render_file_match:
