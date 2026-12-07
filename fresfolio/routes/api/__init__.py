@@ -569,7 +569,6 @@ def app_api_search_references():
         data = request.get_json() or {}
         result = REFUTL.search_references(
             query=data.get('query') or "",
-            field=data.get('field', 'all'),
             order=data.get('order', 'desc')
         )
         if not result.ok:

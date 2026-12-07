@@ -1656,6 +1656,12 @@ class RefsUtils(ProjectsUtils):
     _BIBTEX_FIELD = re.compile(r'([A-Za-z][\w\-:.]*)\s*=\s*')
     _AUTHOR_SEPARATOR = re.compile(r'\s+and\s+', re.IGNORECASE)
     _NAME_SEPARATOR = re.compile(r'\s*,\s*')
+    # Search operators: a: (title + keywords), t: (title), k: (keywords).
+    # Only recognized at the start of the query or after whitespace.
+    _SEARCH_OPERATOR = re.compile(r'(?<!\S)([atkATK]):')
+    _SEARCH_TERM = re.compile(r'"([^"]*)"|([^\s"]+)')
+    _TITLE_CONDITION = "title LIKE ? ESCAPE '\\'"
+    _KEYWORDS_CONDITION = "(keywords <> 'NA' AND keywords LIKE ? ESCAPE '\\')"
     _ACCENT_SYMBOL_REGEX = re.compile(r"""\\(['`^"~=.])\s*\{?\s*([A-Za-z])\s*\}?""")
     _ACCENT_LETTER_REGEX = re.compile(r"\\([cvuHkr])\s*\{\s*([A-Za-z])\s*\}")
     _LATEX_SYMBOL_REGEX = re.compile(r"\\(ss|aa|AA|ae|AE|oe|OE|o|O|l|L|i)(?![A-Za-z])\s*")
@@ -1855,6 +1861,59 @@ class RefsUtils(ProjectsUtils):
             sectionsIDs.append(int(token))
         return list(dict.fromkeys(sectionsIDs))
 
+    @staticmethod
+    def _split_on_commas(text:str) -> list:
+        """Splits text on commas that are not inside double quotes."""
+        parts, current, in_quotes = [], [], False
+        for ch in text:
+            if ch == '"':
+                in_quotes = not in_quotes
+            if ch == "," and not in_quotes:
+                parts.append("".join(current))
+                current = []
+            else:
+                current.append(ch)
+        parts.append("".join(current))
+        return parts
+
+    @staticmethod
+    def _like_pattern(term:str) -> str:
+        return "%" + term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+    @classmethod
+    def _parse_search_query(cls, query:str) -> list:
+        """
+        Parses the search query into a list of (operator, groups).
+        groups is a list of OR alternatives (comma separated) and each alternative
+        is a list of terms (space separated) that must all match.
+        Text without an operator is treated as 'a:'.
+        Raises ValueError if 'a:' is combined with 't:' or 'k:'.
+        """
+        matches = list(cls._SEARCH_OPERATOR.finditer(query))
+        segments = []
+        leading = query[:matches[0].start()] if matches else query
+        if leading.strip():
+            segments.append(("a", leading))
+        for idx, match in enumerate(matches):
+            end = matches[idx + 1].start() if idx + 1 < len(matches) else len(query)
+            segments.append((match.group(1).lower(), query[match.end():end]))
+
+        operators = {op for op, _ in segments}
+        if "a" in operators and operators & {"t", "k"}:
+            raise ValueError("'a:' (or text without operator) cannot be combined with 't:' or 'k:'. Use 't:' and 'k:' together instead.")
+
+        clauses = []
+        for op, text in segments:
+            groups = []
+            for part in cls._split_on_commas(text):
+                terms = [(quoted or word).strip() for quoted, word in cls._SEARCH_TERM.findall(part)]
+                terms = [term for term in terms if term]
+                if terms:
+                    groups.append(terms)
+            if groups:
+                clauses.append((op, groups))
+        return clauses
+
     def _resolve_project_and_sections(self, projectID, sections) -> Success[tuple] | Failure:
         try:
             sectionsIDs = self._parse_section_ids(sections)
@@ -2018,31 +2077,45 @@ class RefsUtils(ProjectsUtils):
             tools.log_traceback()
             return Failure(message="Cannot load reference.")
 
-    def search_references(self, query:str = "", field:str = "all", order:str = "desc") -> Success[list] | Failure:
+    def search_references(self, query:str = "", order:str = "desc") -> Success[list] | Failure:
+        """
+        Query syntax:
+            a: terms  -> title and keywords combined (default when no operator is given)
+            t: terms  -> title only
+            k: terms  -> keywords only
+        Space separated terms are matched with AND, comma separated terms with OR.
+        't:' and 'k:' can be combined (both must match). 'a:' cannot be combined with them.
+        """
         if not REFERENCESDB.exists():
             return Failure(message=self.DB_MISSING_MESSAGE)
         direction = "ASC" if str(order).lower() == "asc" else "DESC"
-        query = (query or "").strip()
+        try:
+            clauses = self._parse_search_query((query or "").strip())
+        except ValueError as error:
+            return Failure(message=str(error))
+
         sql = f'SELECT {",".join(self.COLS)} FROM "references"'
         params = []
-        if query:
-            pattern = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-            titleCond = "title LIKE ? ESCAPE '\\'"
-            keywordsCond = "(keywords <> 'NA' AND keywords LIKE ? ESCAPE '\\')"
-            if field == "title":
-                conditions = [titleCond]
-            elif field == "keywords":
-                conditions = [keywordsCond]
-            else:
-                conditions = [
-                    titleCond,
-                    keywordsCond,
-                    "refname LIKE ? ESCAPE '\\'",
-                    "authors LIKE ? ESCAPE '\\'",
-                    "doi LIKE ? ESCAPE '\\'"
-                ]
-            sql += " WHERE " + " OR ".join(conditions)
-            params = [pattern] * len(conditions)
+        conditions = []
+        for op, groups in clauses:
+            groupConds = []
+            for terms in groups:
+                termConds = []
+                for term in terms:
+                    pattern = self._like_pattern(term)
+                    if op == "t":
+                        termConds.append(self._TITLE_CONDITION)
+                        params.append(pattern)
+                    elif op == "k":
+                        termConds.append(self._KEYWORDS_CONDITION)
+                        params.append(pattern)
+                    else:
+                        termConds.append(f"({self._TITLE_CONDITION} OR {self._KEYWORDS_CONDITION})")
+                        params.extend([pattern, pattern])
+                groupConds.append("(" + " AND ".join(termConds) + ")")
+            conditions.append("(" + " OR ".join(groupConds) + ")")
+        if conditions:
+            sql += " WHERE " + " AND ".join(conditions)
         sql += f" ORDER BY (year IS NULL), year {direction}, id {direction}"
         try:
             with contextlib.closing(sqlite3.connect(REFERENCESDB)) as conn:

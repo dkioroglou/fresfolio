@@ -15,19 +15,14 @@ const CitationsManager = defineComponent({
             newSections: "",
             isAdding: false,
             searchQuery: "",
-            searchField: "all",
             searchOrder: "desc",
+            searchError: "",
             isSearching: false,
             searchRequestID: 0,
             references: [],
             showEditDialog: false,
             editRef: null,
             isSavingEdit: false,
-            fieldOptions: [
-                { label: 'All', value: 'all' },
-                { label: 'Title', value: 'title' },
-                { label: 'Keywords', value: 'keywords' }
-            ],
             orderOptions: [
                 { label: 'Newest first', value: 'desc' },
                 { label: 'Oldest first', value: 'asc' }
@@ -47,7 +42,6 @@ const CitationsManager = defineComponent({
             }
         },
         searchQuery() { this.search(); },
-        searchField() { this.search(); },
         searchOrder() { this.search(); }
     },
     methods: {
@@ -111,15 +105,16 @@ const CitationsManager = defineComponent({
             try {
                 const response = await this.postJSON("/api/search-references", {
                     "query": this.searchQuery || "",
-                    "field": this.searchField,
                     "order": this.searchOrder
                 });
                 if (requestID !== this.searchRequestID) return; // a newer search is running
                 if (response.ok) {
                     this.references = await response.json();
+                    this.searchError = "";
                 } else {
                     this.references = [];
-                    this.notify(await response.text(), 'negative');
+                    // Shown under the search input, since searching runs while typing.
+                    this.searchError = await response.text();
                 }
             } catch (error) {
                 console.error(error);
@@ -297,17 +292,17 @@ const CitationsManager = defineComponent({
                     dense filled clearable
                     debounce="300"
                     :dark="$q.dark.isActive"
-                    placeholder="Search references"
+                    placeholder="Search references (e.g. t: deep learning k: genomics)"
+                    hint="a: title+keywords (default), t: title, k: keywords. Space = AND, comma = OR."
+                    :error="!!searchError"
+                    :error-message="searchError"
                 >
                     <template v-slot:prepend>
                         <q-icon name="search" />
                     </template>
                 </q-input>
             </div>
-            <div class="col-auto">
-                <q-btn-toggle v-model="searchField" :options="fieldOptions" no-caps dense unelevated toggle-color="primary" />
-            </div>
-            <div class="col-auto">
+            <div class="col-auto q-mb-md">
                 <q-btn-toggle v-model="searchOrder" :options="orderOptions" no-caps dense unelevated toggle-color="primary" />
             </div>
         </q-card-section>
