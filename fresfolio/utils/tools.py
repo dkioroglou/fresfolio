@@ -43,6 +43,7 @@ if importlib.util.find_spec("omilayers") is not None:
 
 APPDIR = Path("~/fresfolio").expanduser()
 APPDB = APPDIR.joinpath("fresfolio.db")
+REFERENCESDB = APPDIR.joinpath("fresfolio_references.db")
 
 def log_traceback():
     with open(APPDIR.joinpath("fresfolio.log"), 'w') as outf:
@@ -190,6 +191,40 @@ def get_project_ID_based_on_uuid(projectUUID:str) -> int:
     if row:
         return row[0]
     return None
+
+def get_references_by_refnames(refnames:list) -> dict:
+    """
+    Returns {refname: {"id", "doi", "refname", "title", "authors", "year"}} for the
+    refnames found in REFERENCESDB. Missing refnames are simply absent from the result.
+    Never raises, so that a broken/missing references database cannot break rendering.
+    """
+    refnames = [str(r) for r in dict.fromkeys(refnames or []) if r]
+    if not refnames or not REFERENCESDB.exists():
+        return {}
+    refs = {}
+    try:
+        with contextlib.closing(sqlite3.connect(REFERENCESDB)) as conn:
+            with contextlib.closing(conn.cursor()) as c:
+                # Chunk to stay below SQLite's limit of host parameters.
+                for start in range(0, len(refnames), 500):
+                    chunk = refnames[start:start + 500]
+                    placeholders = ','.join('?' for _ in chunk)
+                    # NOTE: "references" is a reserved SQLite keyword and must be quoted.
+                    query = f'SELECT id, doi, refname, title, authors, year FROM "references" WHERE refname IN ({placeholders})'
+                    c.execute(query, chunk)
+                    for refID, doi, refname, title, authors, year in c.fetchall():
+                        refs[refname] = {
+                            "id": refID,
+                            "doi": doi,
+                            "refname": refname,
+                            "title": title,
+                            "authors": authors,
+                            "year": year
+                        }
+    except Exception:
+        log_traceback()
+        return {}
+    return refs
 
 def get_projects_names_and_paths() -> list:
     with contextlib.closing(sqlite3.connect(APPDB)) as conn:

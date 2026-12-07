@@ -7,6 +7,9 @@ import shutil
 from collections import defaultdict
 import re
 import secrets
+import unicodedata
+from urllib.parse import quote
+import requests
 import pandas as pd
 from fresfolio.utils import tools
 from fresfolio.utils.tools import Success, Failure
@@ -23,6 +26,24 @@ if extras_installed:
 
 APPDIR = Path("~/fresfolio").expanduser()
 APPDB = APPDIR.joinpath("fresfolio.db")
+REFERENCESDB = APPDIR.joinpath("fresfolio_references.db")
+
+# NOTE: "references" is a reserved SQLite keyword, thus the table name must always be quoted.
+# The project column holds the project UUID (TEXT avoids numeric conversion of UUIDs).
+REFERENCES_TABLE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS "references"(
+id INTEGER PRIMARY KEY,
+doi TEXT NOT NULL UNIQUE,
+refname TEXT NOT NULL UNIQUE,
+title TEXT NOT NULL,
+authors TEXT,
+year INTEGER,
+keywords TEXT,
+project TEXT,
+sections TEXT,
+bibtex TEXT NOT NULL
+)
+"""
 
 if APPDIR.exists():
     from fresfolio.renderers.html_renderer import HtmlRenderer, PDFRenderer
@@ -53,7 +74,8 @@ class AppINIT:
         core_conds = [
             self.__app_dir_initialized,
             self.__app_db_initialized,
-            self.__projects_dir_initialized
+            self.__projects_dir_initialized,
+            self.__references_db_initialized
         ]
         return all(core_conds)
 
@@ -146,6 +168,24 @@ class AppINIT:
         else:
             print("[OK] projects directory exists.")
             return True
+
+    @property
+    def __references_db_initialized(self) -> bool:
+        existed = REFERENCESDB.exists()
+        try:
+            with contextlib.closing(sqlite3.connect(REFERENCESDB)) as conn:
+                with contextlib.closing(conn.cursor()) as c:
+                    c.execute(REFERENCES_TABLE_SCHEMA)
+                    conn.commit()
+        except Exception:
+            print("[ERROR] Cannot initialize references database.")
+            tools.log_traceback()
+            return False
+        if existed:
+            print("[OK] references database exists.")
+        else:
+            print("[OK] references database created.")
+        return True
 
 class ProjectsUtils:
 
@@ -1602,3 +1642,457 @@ class AiUtils(ProjectsUtils):
             }
         )
         return Success(data={"to_stdout":to_stdout, "chat_history": chat_history})
+
+
+class RefsUtils(ProjectsUtils):
+    """Citation management system. References are stored in REFERENCESDB and shared by all projects."""
+
+    DOI_RESOLVER = "https://doi.org/"
+    COLS = ['id', 'doi', 'refname', 'title', 'authors', 'year', 'keywords', 'project', 'sections', 'bibtex']
+    DB_MISSING_MESSAGE = "References database not found. Run: fresfolio init"
+
+    _DOI_REGEX = re.compile(r'10\.\d{4,9}/\S+')
+    _BIBTEX_HEADER = re.compile(r'@\s*(\w+)\s*\{\s*([^,\s{}]*)\s*,')
+    _BIBTEX_FIELD = re.compile(r'([A-Za-z][\w\-:.]*)\s*=\s*')
+    _AUTHOR_SEPARATOR = re.compile(r'\s+and\s+', re.IGNORECASE)
+    _NAME_SEPARATOR = re.compile(r'\s*,\s*')
+    _ACCENT_SYMBOL_REGEX = re.compile(r"""\\(['`^"~=.])\s*\{?\s*([A-Za-z])\s*\}?""")
+    _ACCENT_LETTER_REGEX = re.compile(r"\\([cvuHkr])\s*\{\s*([A-Za-z])\s*\}")
+    _LATEX_SYMBOL_REGEX = re.compile(r"\\(ss|aa|AA|ae|AE|oe|OE|o|O|l|L|i)(?![A-Za-z])\s*")
+    _LATEX_ACCENTS = {
+        "'": "\u0301", "`": "\u0300", "^": "\u0302", '"': "\u0308", "~": "\u0303",
+        "=": "\u0304", ".": "\u0307", "c": "\u0327", "v": "\u030c", "u": "\u0306",
+        "H": "\u030b", "k": "\u0328", "r": "\u030a"
+    }
+    _LATEX_SYMBOLS = {
+        "ss": "ß", "aa": "å", "AA": "Å", "ae": "æ", "AE": "Æ", "oe": "œ", "OE": "Œ",
+        "o": "ø", "O": "Ø", "l": "ł", "L": "Ł", "i": "ı"
+    }
+
+    # ---------- helpers ----------
+
+    @staticmethod
+    def normalize_doi(doi:str) -> str:
+        """DOIs are case insensitive. Remove resolver prefixes and store them in lower case."""
+        doi = (doi or "").strip()
+        doi = re.sub(r'^(https?://)?(dx\.)?doi\.org/', '', doi, flags=re.IGNORECASE)
+        doi = re.sub(r'^doi:\s*', '', doi, flags=re.IGNORECASE)
+        return doi.strip().lower()
+
+    @classmethod
+    def doi_url(cls, doi:str) -> str:
+        return cls.DOI_RESOLVER + quote(doi, safe="/")
+
+    @staticmethod
+    def _strip_outer_delimiters(value:str) -> str:
+        """Removes enclosing quotes or braces only if they enclose the whole value."""
+        value = value.strip()
+        if len(value) >= 2 and value[0] == '"' and value[-1] == '"':
+            return value[1:-1]
+        if len(value) >= 2 and value[0] == "{" and value[-1] == "}":
+            depth = 0
+            for idx, ch in enumerate(value):
+                if ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+                    if depth == 0:
+                        return value[1:-1] if idx == len(value) - 1 else value
+        return value
+
+    @staticmethod
+    def _split_top_level(text:str, separator:re.Pattern) -> list:
+        """Splits text on separator, ignoring separators inside braces."""
+        depths = []
+        depth = 0
+        for ch in text:
+            depths.append(depth)
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth = max(0, depth - 1)
+        parts, start = [], 0
+        for match in separator.finditer(text):
+            if depths[match.start()] == 0:
+                parts.append(text[start:match.start()])
+                start = match.end()
+        parts.append(text[start:])
+        return parts
+
+    @classmethod
+    def _clean_bibtex_value(cls, value:str) -> str:
+        """Converts a raw BibTeX value to plain text for display."""
+        value = cls._strip_outer_delimiters(value or "")
+
+        def accent(match):
+            return unicodedata.normalize("NFC", match.group(2) + cls._LATEX_ACCENTS[match.group(1)])
+
+        value = cls._ACCENT_SYMBOL_REGEX.sub(accent, value)
+        value = cls._ACCENT_LETTER_REGEX.sub(accent, value)
+        value = cls._LATEX_SYMBOL_REGEX.sub(lambda m: cls._LATEX_SYMBOLS[m.group(1)], value)
+        value = re.sub(r"\\([&%$#_{}])", r"\1", value)
+        value = re.sub(r"\\[A-Za-z]+\*?\s*", "", value)
+        value = value.replace("{", "").replace("}", "").replace("~", " ")
+        return re.sub(r"\s+", " ", value).strip()
+
+    @classmethod
+    def _parse_bibtex(cls, bibtex:str) -> tuple:
+        """Returns the header match (type, key) and a dict with the raw field values."""
+        header = cls._BIBTEX_HEADER.search(bibtex)
+        if header is None:
+            raise ValueError("Not a BibTeX entry")
+        fields = {}
+        i, n = header.end(), len(bibtex)
+        while i < n:
+            while i < n and bibtex[i] in " \t\r\n,":
+                i += 1
+            if i >= n or bibtex[i] == "}":
+                break
+            match = cls._BIBTEX_FIELD.match(bibtex, i)
+            if match is None:
+                break
+            name = match.group(1).lower()
+            i = start = match.end()
+            depth, in_quotes = 0, False
+            while i < n:
+                ch = bibtex[i]
+                if ch == "\\":
+                    i += 2
+                    continue
+                if ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    if depth == 0:
+                        break
+                    depth -= 1
+                elif ch == '"' and depth == 0:
+                    in_quotes = not in_quotes
+                elif ch == "," and depth == 0 and not in_quotes:
+                    break
+                i += 1
+            fields[name] = bibtex[start:i].strip()
+        return header, fields
+
+    @classmethod
+    def _format_authors(cls, raw:str) -> str | None:
+        """Up to three authors as 'First Last'. If there are more, 'et al' is appended."""
+        raw = cls._strip_outer_delimiters(raw or "")
+        names = []
+        has_others = False
+        for name in cls._split_top_level(raw, cls._AUTHOR_SEPARATOR):
+            name = name.strip()
+            if not name:
+                continue
+            if name.lower() == "others":
+                has_others = True
+                continue
+            parts = [p.strip() for p in cls._split_top_level(name, cls._NAME_SEPARATOR)]
+            if len(parts) == 2:
+                name = f"{parts[1]} {parts[0]}"
+            elif len(parts) >= 3:
+                name = f"{parts[2]} {parts[0]} {parts[1]}"
+            name = cls._clean_bibtex_value(name)
+            if name:
+                names.append(name)
+        if not names:
+            return None
+        authors = ", ".join(names[:3])
+        if len(names) > 3 or has_others:
+            authors += " et al"
+        return authors
+
+    @classmethod
+    def _extract_year(cls, fields:dict) -> int | None:
+        for key in ("year", "date", "issued"):
+            match = re.search(r'\d{4}', cls._clean_bibtex_value(fields.get(key, "")))
+            if match:
+                return int(match.group(0))
+        return None
+
+    @staticmethod
+    def _fallback_refname(authors:str | None, year:int | None) -> str:
+        firstAuthor = (authors or "").split(",")[0].replace(" et al", "").split()
+        lastName = firstAuthor[-1] if firstAuthor else "ref"
+        lastName = unicodedata.normalize("NFKD", lastName).encode("ascii", "ignore").decode()
+        lastName = re.sub(r'[^A-Za-z0-9]', '', lastName) or "ref"
+        return f"{lastName}{year or ''}"
+
+    @staticmethod
+    def _unique_refname(cursor, refname:str) -> str:
+        suffixes = "abcdefghijklmnopqrstuvwxyz"
+        candidate, attempt = refname, 0
+        while True:
+            cursor.execute('SELECT 1 FROM "references" WHERE refname=(?)', (candidate,))
+            if cursor.fetchone() is None:
+                return candidate
+            candidate = refname + (suffixes[attempt] if attempt < len(suffixes) else f"_{attempt}")
+            attempt += 1
+
+    @staticmethod
+    def _normalize_keywords(keywords) -> str:
+        if isinstance(keywords, (list, tuple)):
+            items = [str(k) for k in keywords]
+        else:
+            items = str(keywords or "").split(",")
+        items = list(dict.fromkeys(k.strip() for k in items if k and k.strip()))
+        return ", ".join(items) if items else "NA"
+
+    @staticmethod
+    def _parse_section_ids(sections) -> list:
+        if sections is None:
+            return []
+        if isinstance(sections, (list, tuple)):
+            tokens = [str(s) for s in sections]
+        else:
+            tokens = re.split(r'[\s,;]+', str(sections))
+        sectionsIDs = []
+        for token in tokens:
+            token = token.strip()
+            if not token:
+                continue
+            if not token.isdigit():
+                raise ValueError(token)
+            sectionsIDs.append(int(token))
+        return list(dict.fromkeys(sectionsIDs))
+
+    def _resolve_project_and_sections(self, projectID, sections) -> Success[tuple] | Failure:
+        try:
+            sectionsIDs = self._parse_section_ids(sections)
+        except ValueError as error:
+            return Failure(message=f"'{error}' is not a valid section ID.")
+        if not projectID:
+            if sectionsIDs:
+                return Failure(message="Select a project before adding sections.")
+            return Success(data=(None, []))
+        if tools.get_project_name_based_on_id(projectID) is None:
+            return Failure(message="Project does not exist.")
+        if sectionsIDs:
+            existResult = self.check_which_section_IDs_exist_in_db(projectID, sectionsIDs)
+            if not existResult.ok:
+                return existResult
+            existing = set(existResult.data)
+            missing = [sID for sID in sectionsIDs if sID not in existing]
+            if missing:
+                return Failure(message="Sections not found in project: " + ", ".join(map(str, missing)))
+        return Success(data=(projectID, sectionsIDs))
+
+    def _fetch_row(self, column:str, value):
+        if column not in ("id", "doi", "refname"):
+            raise ValueError(f"Invalid column '{column}'")
+        with contextlib.closing(sqlite3.connect(REFERENCESDB)) as conn:
+            with contextlib.closing(conn.cursor()) as c:
+                c.execute(f'SELECT {",".join(self.COLS)} FROM "references" WHERE {column}=(?)', (value,))
+                return c.fetchone()
+
+    def _row_to_dict(self, row) -> dict:
+        ref = dict(zip(self.COLS, row))
+        projectID = ref.pop("project")
+        projectName = tools.get_project_name_based_on_id(projectID) if projectID else None
+        try:
+            sections = json.loads(ref["sections"]) if ref["sections"] else []
+        except (TypeError, ValueError):
+            sections = []
+        if projectName and sections:
+            # Sections deleted after they were linked are skipped, so viewing them never fails.
+            existResult = self.check_which_section_IDs_exist_in_db(projectID, sections)
+            existing = set(existResult.data) if existResult.ok else set()
+            sections = [sID for sID in sections if sID in existing]
+        elif not projectName:
+            sections = []
+        ref.update({
+            "projectID": projectID,
+            "projectName": projectName,
+            "sections": sections,
+            "url": self.doi_url(ref["doi"])
+        })
+        return ref
+
+    def fetch_bibtex(self, doi:str) -> Success[str] | Failure:
+        try:
+            response = requests.get(
+                self.doi_url(doi),
+                headers={"Accept": "application/x-bibtex; charset=utf-8"},
+                timeout=(10, 30)
+            )
+        except requests.exceptions.RequestException:
+            tools.log_traceback()
+            return Failure(message="Cannot reach doi.org.")
+        if response.status_code == 404:
+            return Failure(message=f"DOI '{doi}' was not found on doi.org.")
+        if response.status_code != 200:
+            return Failure(message=f"doi.org responded with status {response.status_code}.")
+        bibtex = response.content.decode("utf-8", errors="replace").strip()
+        if not bibtex.startswith("@"):
+            return Failure(message="doi.org did not return a BibTeX entry for this DOI.")
+        return Success(data=bibtex)
+
+    # ---------- public API ----------
+
+    def reference_is_added(self, doi:str, keywords, projectID, sections) -> Success[dict] | Failure:
+        if not REFERENCESDB.exists():
+            return Failure(message=self.DB_MISSING_MESSAGE)
+        doi = self.normalize_doi(doi)
+        if not self._DOI_REGEX.fullmatch(doi):
+            return Failure(message=f"'{doi}' is not a valid DOI.")
+
+        resolved = self._resolve_project_and_sections(projectID, sections)
+        if not resolved.ok:
+            return resolved
+        projectID, sectionsIDs = resolved.data
+
+        try:
+            existing = self._fetch_row("doi", doi)
+        except Exception:
+            tools.log_traceback()
+            return Failure(message="Cannot check if DOI exists.")
+        if existing is not None:
+            return Failure(message=f"DOI already stored as [{existing[0]}] {existing[2]}.")
+
+        fetched = self.fetch_bibtex(doi)
+        if not fetched.ok:
+            return fetched
+        bibtex = fetched.data
+
+        try:
+            header, fields = self._parse_bibtex(bibtex)
+            title = self._clean_bibtex_value(fields.get("title", "")) or "No available title."
+            authors = self._format_authors(fields.get("author") or fields.get("editor") or "")
+            year = self._extract_year(fields)
+        except Exception:
+            tools.log_traceback()
+            return Failure(message="Cannot parse the BibTeX entry returned by doi.org.")
+
+        originalKey = header.group(2)
+        message = None
+        try:
+            with contextlib.closing(sqlite3.connect(REFERENCESDB)) as conn:
+                with contextlib.closing(conn.cursor()) as c:
+                    refname = self._unique_refname(c, originalKey or self._fallback_refname(authors, year))
+                    if refname != originalKey:
+                        # The key of the entry must match refname, otherwise \cite fails in LaTeX.
+                        bibtex = bibtex[:header.start(2)] + refname + bibtex[header.end(2):]
+                        if originalKey:
+                            message = f"Reference name '{originalKey}' already exists. Stored as '{refname}'."
+                        else:
+                            message = f"BibTeX entry had no reference name. Stored as '{refname}'."
+                    query = """
+                    INSERT INTO "references"
+                    (doi, refname, title, authors, year, keywords, project, sections, bibtex)
+                    VALUES (?,?,?,?,?,?,?,?,?)
+                    """
+                    c.execute(query, (
+                        doi, refname, title, authors, year,
+                        self._normalize_keywords(keywords),
+                        projectID, json.dumps(sectionsIDs), bibtex
+                    ))
+                    refID = c.lastrowid
+                    conn.commit()
+        except sqlite3.IntegrityError:
+            tools.log_traceback()
+            return Failure(message="DOI or reference name already exists.")
+        except Exception:
+            tools.log_traceback()
+            return Failure(message="Cannot store reference.")
+
+        stored = self.get_reference(refID=refID)
+        if not stored.ok:
+            return stored
+        return Success(data=stored.data, message=message)
+
+    def get_reference(self, refname:str | None = None, refID:int | None = None) -> Success[dict] | Failure:
+        if not REFERENCESDB.exists():
+            return Failure(message=self.DB_MISSING_MESSAGE)
+        try:
+            if refname:
+                row = self._fetch_row("refname", refname)
+            else:
+                row = self._fetch_row("id", int(refID))
+        except Exception:
+            tools.log_traceback()
+            return Failure(message="Cannot load reference.")
+        if row is None:
+            return Failure(message="Reference not found.")
+        try:
+            return Success(data=self._row_to_dict(row))
+        except Exception:
+            tools.log_traceback()
+            return Failure(message="Cannot load reference.")
+
+    def search_references(self, query:str = "", field:str = "all", order:str = "desc") -> Success[list] | Failure:
+        if not REFERENCESDB.exists():
+            return Failure(message=self.DB_MISSING_MESSAGE)
+        direction = "ASC" if str(order).lower() == "asc" else "DESC"
+        query = (query or "").strip()
+        sql = f'SELECT {",".join(self.COLS)} FROM "references"'
+        params = []
+        if query:
+            pattern = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            titleCond = "title LIKE ? ESCAPE '\\'"
+            keywordsCond = "(keywords <> 'NA' AND keywords LIKE ? ESCAPE '\\')"
+            if field == "title":
+                conditions = [titleCond]
+            elif field == "keywords":
+                conditions = [keywordsCond]
+            else:
+                conditions = [
+                    titleCond,
+                    keywordsCond,
+                    "refname LIKE ? ESCAPE '\\'",
+                    "authors LIKE ? ESCAPE '\\'",
+                    "doi LIKE ? ESCAPE '\\'"
+                ]
+            sql += " WHERE " + " OR ".join(conditions)
+            params = [pattern] * len(conditions)
+        sql += f" ORDER BY (year IS NULL), year {direction}, id {direction}"
+        try:
+            with contextlib.closing(sqlite3.connect(REFERENCESDB)) as conn:
+                with contextlib.closing(conn.cursor()) as c:
+                    c.execute(sql, params)
+                    rows = c.fetchall()
+            return Success(data=[self._row_to_dict(row) for row in rows])
+        except Exception:
+            tools.log_traceback()
+            return Failure(message="Cannot search references.")
+
+    def reference_is_updated(self, refID, keywords, projectID, sections) -> Success[dict] | Failure:
+        if not REFERENCESDB.exists():
+            return Failure(message=self.DB_MISSING_MESSAGE)
+        try:
+            refID = int(refID)
+        except (TypeError, ValueError):
+            return Failure(message="Invalid reference ID.")
+        resolved = self._resolve_project_and_sections(projectID, sections)
+        if not resolved.ok:
+            return resolved
+        projectID, sectionsIDs = resolved.data
+        try:
+            with contextlib.closing(sqlite3.connect(REFERENCESDB)) as conn:
+                with contextlib.closing(conn.cursor()) as c:
+                    query = 'UPDATE "references" SET keywords=(?), project=(?), sections=(?) WHERE id=(?)'
+                    c.execute(query, (self._normalize_keywords(keywords), projectID, json.dumps(sectionsIDs), refID))
+                    updated = c.rowcount
+                    conn.commit()
+        except Exception:
+            tools.log_traceback()
+            return Failure(message="Cannot update reference.")
+        if not updated:
+            return Failure(message="Reference not found.")
+        return self.get_reference(refID=refID)
+
+    def reference_is_deleted(self, refID) -> Success[None] | Failure:
+        """Deletes only the reference. Associated sections are left untouched."""
+        if not REFERENCESDB.exists():
+            return Failure(message=self.DB_MISSING_MESSAGE)
+        try:
+            refID = int(refID)
+            with contextlib.closing(sqlite3.connect(REFERENCESDB)) as conn:
+                with contextlib.closing(conn.cursor()) as c:
+                    c.execute('DELETE FROM "references" WHERE id=(?)', (refID,))
+                    deleted = c.rowcount
+                    conn.commit()
+        except Exception:
+            tools.log_traceback()
+            return Failure(message="Cannot delete reference.")
+        if not deleted:
+            return Failure(message="Reference not found.")
+        return Success(data=None)

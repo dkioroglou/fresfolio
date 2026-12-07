@@ -7,7 +7,7 @@ import subprocess
 import json
 from datetime import datetime
 from fresfolio.utils import tools
-from fresfolio.utils.classes import ProjectsUtils, AiUtils
+from fresfolio.utils.classes import ProjectsUtils, AiUtils, RefsUtils
 from operator import itemgetter
 
 extras_installed = tools.has_extras()
@@ -17,6 +17,7 @@ if extras_installed:
 apiroutes = Blueprint('apiroutes', __name__)
 PUTL = ProjectsUtils()
 AIUTL = AiUtils()
+REFUTL = RefsUtils()
 OSname = system().lower()
 
 
@@ -541,6 +542,83 @@ def app_api_get_section_directory_tree():
         return result.message, 400
     return jsonify(result.data)
 
+
+
+# REFERENCES RELATED ROUTES
+# =========================
+@apiroutes.route('/api/add-reference', methods=['POST'])
+def app_api_add_reference():
+    try:
+        data = request.get_json() or {}
+        result = REFUTL.reference_is_added(
+            doi=data.get('doi', ''),
+            keywords=data.get('keywords', ''),
+            projectID=data.get('projectID'),
+            sections=data.get('sections', '')
+        )
+        if not result.ok:
+            return result.message, 400
+        return jsonify({"reference": result.data, "message": result.message or ""}), 200
+    except Exception:
+        tools.log_traceback()
+        return "Something went wrong", 400
+
+@apiroutes.route('/api/search-references', methods=['POST'])
+def app_api_search_references():
+    try:
+        data = request.get_json() or {}
+        result = REFUTL.search_references(
+            query=data.get('query') or "",
+            field=data.get('field', 'all'),
+            order=data.get('order', 'desc')
+        )
+        if not result.ok:
+            return result.message, 400
+        return jsonify(result.data), 200
+    except Exception:
+        tools.log_traceback()
+        return "Something went wrong", 400
+
+@apiroutes.route('/api/get-reference', methods=['POST'])
+def app_api_get_reference():
+    try:
+        data = request.get_json() or {}
+        result = REFUTL.get_reference(refname=data.get('refname'), refID=data.get('id'))
+        if not result.ok:
+            return result.message, 400
+        return jsonify(result.data), 200
+    except Exception:
+        tools.log_traceback()
+        return "Something went wrong", 400
+
+@apiroutes.route('/api/update-reference', methods=['POST'])
+def app_api_update_reference():
+    try:
+        data = request.get_json() or {}
+        result = REFUTL.reference_is_updated(
+            refID=data.get('id'),
+            keywords=data.get('keywords', ''),
+            projectID=data.get('projectID'),
+            sections=data.get('sections', '')
+        )
+        if not result.ok:
+            return result.message, 400
+        return jsonify(result.data), 200
+    except Exception:
+        tools.log_traceback()
+        return "Something went wrong", 400
+
+@apiroutes.route('/api/delete-reference', methods=['POST'])
+def app_api_delete_reference():
+    try:
+        data = request.get_json() or {}
+        result = REFUTL.reference_is_deleted(data.get('id'))
+        if not result.ok:
+            return result.message, 400
+        return "", 200
+    except Exception:
+        tools.log_traceback()
+        return "Something went wrong", 400
 
 
 # FILES RELATED ROUTES

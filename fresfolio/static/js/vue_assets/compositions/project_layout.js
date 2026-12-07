@@ -9,6 +9,7 @@ import PinnedDrawer from '/static/js/vue_assets/components/pinned_drawer.js';
 import ChatDrawer from '/static/js/vue_assets/components/chat_drawer.js';
 import ProcessesDrawer from '/static/js/vue_assets/components/processes_drawer.js';
 import AceEditorPanel from '/static/js/vue_assets/components/ace_editor_panel.js';
+import CitationsManager from '/static/js/vue_assets/components/citations_manager.js';
 
 const ProjectLayout = defineComponent({
     components: {
@@ -20,7 +21,8 @@ const ProjectLayout = defineComponent({
         PinnedDrawer,
         ChatDrawer,
         ProcessesDrawer,
-        AceEditorPanel
+        AceEditorPanel,
+        CitationsManager
     },
     props:['selectedProjectID', 'selectedProjectName'],
     data () {
@@ -76,7 +78,8 @@ const ProjectLayout = defineComponent({
             chatModelsAvailable: false,
             logViewerContent: "",
             showLogViewer: false,
-            initChecks: {}
+            initChecks: {},
+            showCitationsManager: false
         }
     },
     methods: {
@@ -479,6 +482,12 @@ const ProjectLayout = defineComponent({
                 }
             } catch (error) {
                 console.error(error);
+            }
+        },
+        onGlobalGetView(event) {
+            // Fired by citation popups, which can outlive the section that opened them.
+            if (Array.isArray(event.detail) && event.detail.length > 1) {
+                this.getView(event.detail);
             }
         },
         openWithAceEditor(fileJSON) {
@@ -915,11 +924,13 @@ const ProjectLayout = defineComponent({
         this.makeInitChecks();
         window.addEventListener('keydown', this.todoDrawerKeybinding)
         window.addEventListener('keydown', this.aiChatDrawerKeybinding)
+        window.addEventListener('fresfolio-get-view', this.onGlobalGetView)
     },
     beforeUnmount() {
         this.stopPolling(); // prevent memory leaks
         window.removeEventListener('keydown', this.todoDrawerKeybinding)
         window.removeEventListener('keydown', this.aiChatDrawerKeybinding)
+        window.removeEventListener('fresfolio-get-view', this.onGlobalGetView)
     },
     template: `
 <q-layout view="hHh LpR fFf">
@@ -1007,6 +1018,17 @@ const ProjectLayout = defineComponent({
                 icon="assignment_turned_in"
                 @click="toggleDrawer('todos')"
             />
+
+            <q-btn
+                round
+                class="q-mr-md"
+                color="primary"
+                size="md"
+                icon="menu_book"
+                @click="showCitationsManager = true"
+            >
+                <q-tooltip :offset="[10, 10]">Citations manager</q-tooltip>
+            </q-btn>
 
             <!-- SEARCH BAR START -->
             <q-input
@@ -1646,6 +1668,13 @@ const ProjectLayout = defineComponent({
             <!-- ACE EDITOR PANEL START -->
             <ace-editor-panel ref="aceEditorPanel" />
             <!-- ACE EDITOR PANEL END -->
+
+            <!-- CITATIONS MANAGER START -->
+            <citations-manager
+                v-model="showCitationsManager"
+                @get-view="getView"
+            />
+            <!-- CITATIONS MANAGER END -->
 
             <!-- FRESFOLIO LOG VIEWER DIALOG START -->
             <q-dialog v-model="showLogViewer">

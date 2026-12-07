@@ -1,6 +1,80 @@
 import re
 import ast
+import html
+from urllib.parse import quote
 from fresfolio.utils import tools
+
+# NOTE: these helpers must stay outside the renderer classes, because every callable
+# attribute of a renderer class is applied to each line.
+CITE_PATTERN = re.compile(r'\\cite\{([^{}]*)\}')
+INLINE_CODE_SPLIT = re.compile(r'(`[^`]*`)')
+
+def _doi_url(doi:str) -> str:
+    return "https://doi.org/" + quote(doi, safe="/")
+
+def _render_cite_markups(text:str, render_found, render_missing) -> str:
+    """
+    Renders all \\cite{key1,key2} markups of a line with a single database query.
+    Markups inside inline code are left untouched.
+    """
+    if "\\cite" not in text:
+        return text
+    parts = INLINE_CODE_SPLIT.split(text)  # odd indexes hold inline code
+    refnames = set()
+    for idx, part in enumerate(parts):
+        if idx % 2:
+            continue
+        for match in CITE_PATTERN.finditer(part):
+            refnames.update(key.strip() for key in match.group(1).split(",") if key.strip())
+    if not refnames:
+        return text
+    refs = tools.get_references_by_refnames(sorted(refnames))
+
+    def render_markup(match):
+        keys = [key.strip() for key in match.group(1).split(",") if key.strip()]
+        if not keys:
+            return match.group(0)
+        return "".join(render_found(key, refs[key]) if key in refs else render_missing(key) for key in keys)
+
+    return "".join(part if idx % 2 else CITE_PATTERN.sub(render_markup, part) for idx, part in enumerate(parts))
+
+# Characters used by the other inline markups. They are written as HTML character
+# references so that renderers applied after the cite renderer cannot alter the output.
+_INLINE_MARKUP_ENTITIES = {
+    "_": "&#95;",
+    "*": "&#42;",
+    "$": "&#36;",
+    "+": "&#43;",
+    "`": "&#96;",
+    "\\": "&#92;",
+    "[": "&#91;",
+    "]": "&#93;",
+}
+
+def _html_safe(value) -> str:
+    escaped = html.escape(str(value), quote=True)
+    return "".join(_INLINE_MARKUP_ENTITIES.get(ch, ch) for ch in escaped)
+
+def _html_cite_found(refname:str, ref:dict) -> str:
+    # Brackets are HTML entities so the markdown link regex cannot capture them.
+    name = _html_safe(refname)
+    url = _html_safe(_doi_url(ref["doi"]))
+    return (f'<a class="app-link app-cite" href="{url}" target="_blank" rel="noopener noreferrer" '
+            f'data-cite="{name}" title="{name}">&#91;{ref["id"]}&#93;</a>')
+
+def _html_cite_missing(refname:str) -> str:
+    name = _html_safe(refname)
+    return f'<span class="app-text-red" title="Reference not found">&#91;?{name}&#93;</span>'
+
+def _typst_string(value:str) -> str:
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+def _pdf_cite_found(refname:str, ref:dict) -> str:
+    # \u{5b} and \u{5d} are "[" and "]". The trailing ";" ends the typst expression.
+    return f'#link({_typst_string(_doi_url(ref["doi"]))}, "\\u{{5b}}{ref["id"]}\\u{{5d}}");'
+
+def _pdf_cite_missing(refname:str) -> str:
+    return '#text(fill: rgb("#ff4646"), ' + _typst_string("?" + refname) + ');'
 
 class InlineRenderers:
 
@@ -223,6 +297,10 @@ class InlineRenderers:
             return renderedText
         return self.PATTERNS['underscore'].sub(render_markup, text)
 
+    def render_cite_markups(self, text: str) -> str:
+        """Converts \\cite{refname} to a [ID] link that opens the citation details."""
+        return _render_cite_markups(text, _html_cite_found, _html_cite_missing)
+
 
 class PDFInlineRenderers:
 
@@ -349,4 +427,8 @@ class PDFInlineRenderers:
             renderedText = f"#underline[{underscoredText}]"
             return renderedText
         return self.PATTERNS['underscore'].sub(render_markup, text)
+
+    def render_cite_markups(self, text: str) -> str:
+        """Converts \\cite{refname} to a typst [ID] link to the DOI."""
+        return _render_cite_markups(text, _pdf_cite_found, _pdf_cite_missing)
 

@@ -18,6 +18,15 @@ function highlightCodeBlocks(el) {
     }
 }
 
+function escapeHtml(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
 const SectionContent = defineComponent({
     props: ['cJSON', 'cIDX'],
     emits: ['get-view', 'open-with-ace-editor', 'start-process'],
@@ -400,6 +409,13 @@ const SectionContent = defineComponent({
                 return;
             }
 
+            const citeEl = event.target.closest(".app-cite");
+            if (citeEl) {
+                event.preventDefault();
+                this.showCitation(citeEl.getAttribute("data-cite"));
+                return;
+            }
+
             const el = event.target.closest("action-link");
             if (!el) return;
 
@@ -429,6 +445,72 @@ const SectionContent = defineComponent({
                 console.error(error);
                 this.$q.notify({
                     message: "Failed to copy code",
+                    color: 'negative',
+                    position: "top-right"
+                })
+            }
+        },
+        async showCitation(refname) {
+            if (!refname) return;
+            try {
+                const response = await fetch("/api/get-reference", {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                    },
+                    body: JSON.stringify({ "refname": refname })
+                });
+
+                if (!response.ok) {
+                    const responseText = await response.text();
+                    this.$q.notify({
+                        message: responseText,
+                        color: 'negative',
+                        position: "top-right"
+                    })
+                    return;
+                }
+
+                const ref = await response.json();
+                const keywords = ref.keywords && ref.keywords !== 'NA' ? ref.keywords : 'NA';
+                const message = `
+<div class="app-cite-notify">
+    <div class="app-cite-notify__title">[${escapeHtml(ref.id)}] ${escapeHtml(ref.title)}</div>
+    <div class="app-cite-notify__meta">${escapeHtml(ref.authors || 'NA')} (${escapeHtml(ref.year || 'NA')})</div>
+    <div class="app-cite-notify__meta">Keywords: ${escapeHtml(keywords)}</div>
+    <div class="app-cite-notify__meta">
+        <a href="${escapeHtml(ref.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(ref.url)}</a>
+    </div>
+</div>`;
+
+                const actions = [];
+                if (ref.projectName && Array.isArray(ref.sections) && ref.sections.length) {
+                    const parsedArgs = [ref.projectName, ...ref.sections.map(String)];
+                    actions.push({
+                        label: 'View sections',
+                        icon: 'visibility',
+                        color: 'white',
+                        noCaps: true,
+                        handler: () => {
+                            window.dispatchEvent(new CustomEvent('fresfolio-get-view', { detail: parsedArgs }));
+                        }
+                    });
+                }
+                actions.push({ label: 'Dismiss', color: 'white' });
+
+                this.$q.notify({
+                    message: message,
+                    html: true,
+                    position: 'bottom',
+                    timeout: 0,
+                    multiLine: true,
+                    color: 'primary',
+                    actions: actions
+                });
+            } catch (error) {
+                console.error(error);
+                this.$q.notify({
+                    message: "Cannot load citation",
                     color: 'negative',
                     position: "top-right"
                 })

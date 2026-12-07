@@ -927,3 +927,38 @@ body.body--dark .q-dialog__inner > .q-card {
   background: transparent;
   overflow-x: visible;
 }
+
+/* ── Citations ───────────────────────────────────────────── */
+.app-cite {
+  white-space: nowrap;
+}
+
+.app-cite-notify {
+  max-width: 640px;
+  line-height: 1.45;
+  color: inherit;
+}
+
+.app-cite-notify__title {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.app-cite-notify__meta {
+  font-size: 0.9em;
+  opacity: 0.9;
+}
+
+.app-cite-notify a {
+  color: inherit;
+  text-decoration: underline;
+  word-break: break-all;
+}
+
+.app-ref-cite-code {
+  font-family: 'JetBrains Mono', 'Roboto Mono', monospace;
+  font-size: 0.9em;
+  padding: 0.1em 0.4em;
+  border-radius: 4px;
+  background-color: var(--app-code-inline-bg);
+}

@@ -8,3 +8,4 @@ OPTIMIZED: AI chat can be cleared without deleting the chat sections.
 OPTIMIZED: AI prompt @file directive can now accept full-paths.
 OPTIMIZED: AI prompt now has @stdout directive where the response will be written.
 FEATURE: codeblocks now accept language specification, have syntax highlight and can be copied.
+FEATURE: citations management system has been added.
