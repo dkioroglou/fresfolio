@@ -1,11 +1,13 @@
 const { defineComponent } = Vue;
 
 import SectionCard from '/static/js/vue_assets/components/section_card.js'
+import ChatSettings from '/static/js/vue_assets/components/chat_settings.js'
 
 const ChatDrawer = defineComponent({
     name: 'ChatDrawer',
     components: {
-        SectionCard
+        SectionCard,
+        ChatSettings
     },
     props: {
         modelValue: { type: Boolean, default: false },
@@ -37,7 +39,8 @@ const ChatDrawer = defineComponent({
             showSelectAiModelDialog: false,
             showRearrangeChatSectionsDialog: false,
             chatSectionsOrder: "",
-            isSavingChatSectionsOrder: false
+            isSavingChatSectionsOrder: false,
+            showChatSettings: false
         }
     },
     watch: {
@@ -79,6 +82,18 @@ const ChatDrawer = defineComponent({
         },
         removeSection(sectionID) {
             this.chatSections = this.chatSections.filter(section => section.ID !== sectionID);
+        },
+        insertInstructionInPrompt(name) {
+            const line = "@instructions: " + name;
+            const prompt = this.chatPrompt || "";
+            const alreadyAdded = prompt.split("\n").some(l => l.trim() === line);
+            if (!alreadyAdded) {
+                const separator = prompt && !prompt.endsWith("\n") ? "\n" : "";
+                this.chatPrompt = prompt + separator + line + "\n";
+            }
+            this.$nextTick(() => {
+                this.$refs.chatInput?.focus();
+            });
         },
         chatSectionsToOrderText() {
             // Same "ID-title" format used by the "Rearrange sections" dialog of chapters.
@@ -426,6 +441,18 @@ const ChatDrawer = defineComponent({
                     </q-btn>
 
                     <q-btn
+                        round
+                        class="q-mr-md"
+                        icon="tune"
+                        color="primary"
+                        @click="showChatSettings = true"
+                    >
+                        <q-tooltip class="bg-primary" :offset="[10, 10]">
+                            AI instructions
+                        </q-tooltip>
+                    </q-btn>
+
+                    <q-btn
                         class="q-mr-md"
                         label="Select model"
                         color="primary"
@@ -524,6 +551,13 @@ const ChatDrawer = defineComponent({
                     </div>
                 </div>
             </Transition>
+
+            <!-- CHAT SETTINGS DIALOG START -->
+            <chat-settings
+                v-model="showChatSettings"
+                @insert-instruction="insertInstructionInPrompt"
+            />
+            <!-- CHAT SETTINGS DIALOG END -->
 
             <!-- SELECT AI MODEL DIALOG START -->
             <q-dialog v-model="showSelectAiModelDialog">

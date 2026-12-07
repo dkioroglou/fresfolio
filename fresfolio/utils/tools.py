@@ -44,6 +44,8 @@ if importlib.util.find_spec("omilayers") is not None:
 APPDIR = Path("~/fresfolio").expanduser()
 APPDB = APPDIR.joinpath("fresfolio.db")
 REFERENCESDB = APPDIR.joinpath("fresfolio_references.db")
+INSTRUCTIONSDIR = APPDIR.joinpath("ai_instructions")
+INSTRUCTIONS_SETTINGS = INSTRUCTIONSDIR.joinpath("ai_instructions_settings.json")
 
 def log_traceback():
     with open(APPDIR.joinpath("fresfolio.log"), 'w') as outf:
@@ -561,8 +563,9 @@ def cancel_current_ai_response():
         for cancel_event in _active_ai_cancel_events:
             cancel_event.set()
 
-def get_ai_response(ai_model: str, conversation_history: list) -> dict:
+def get_ai_response(ai_model: str, conversation_history: list, system_instructions: str = "") -> dict:
     """
+    system_instructions holds the default AI instructions (empty string = no system message).
     Returns a dict with the keys 'status_code', 'text', 'error' and 'truncated'.
     - status_code 200: 'text' holds the response. 'truncated' is True if the model
       stopped because it reached its output limit.
@@ -577,26 +580,9 @@ def get_ai_response(ai_model: str, conversation_history: list) -> dict:
         "Content-Type": "application/json",
         "Authorization": f"Bearer {api_key}"
     }
-    modelInstructions = r"""
-    Instructions:
-    1. Include tables, equations, or code ONLY when directly requested or strictly necessary to answer the prompt.
-    2. IF you include a table, format it like this:
-    \begin{table}
-    [Column Header 1], [Column Header 2]
-    [Value 1], [Value 2]
-    \end{table}
-    - Separate all columns with a comma.
-    - Do not use commas inside column values.
-    3. IF you include programming code, use standard Markdown code blocks and write the language name right after the opening three backticks (for example: ```python).
-    4. IF you include mathematical equations, wrap them in double dollar signs on separate lines:
-    $$
-    [EQUATION]
-    $$
-    5. Do not use Markdown headers deeper than level 3 (###).
-    6. Format italic text using double underscores: __text__.
-    """
-
-    messages = [{"role": "system", "content": modelInstructions}] + conversation_history
+    messages = list(conversation_history)
+    if system_instructions and system_instructions.strip():
+        messages = [{"role": "system", "content": system_instructions}] + messages
 
     payload = {
         "model": ai_model,

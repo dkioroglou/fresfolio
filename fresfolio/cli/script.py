@@ -7,6 +7,8 @@ import traceback
 APPDIR = Path("~/fresfolio").expanduser()
 APPDB = APPDIR.joinpath("fresfolio.db")
 REFERENCESDB = APPDIR.joinpath("fresfolio_references.db")
+INSTRUCTIONSDIR = APPDIR.joinpath("ai_instructions")
+INSTRUCTIONS_SETTINGS = INSTRUCTIONSDIR.joinpath("ai_instructions_settings.json")
 
 def is_app_initialized() -> bool:
     if not APPDIR.exists():
@@ -35,7 +37,7 @@ def settings():
     all_settings = tools.get_all_app_settings()
 
     # Collect every label so we can compute the max width for alignment
-    labels = ["app directory", "app database", "references database", "projects directory"]
+    labels = ["app directory", "app database", "references database", "ai instructions directory", "projects directory"]
     if all_settings is not None:
         labels += [key for key, _ in all_settings]
 
@@ -46,7 +48,7 @@ def settings():
     print(f"{'app directory':<{width}} : {APPDIR}")
     print(f"{'app database':<{width}} : {APPDB}")
     print(f"{'references database':<{width}} : {REFERENCESDB}")
-    print(f"{'references database':<{width}} : {REFERENCESDB}")
+    print(f"{'ai instructions directory':<{width}} : {INSTRUCTIONSDIR}")
     print()
     print("fresfolio settings:")
     print("=====================")
@@ -89,6 +91,11 @@ def start(port, broadcast):
 
     if not REFERENCESDB.exists():
         print("Fresfolio references database has not been initialized yet.")
+        print("Run: fresfolio init")
+        exit()
+
+    if not INSTRUCTIONSDIR.is_dir() or not INSTRUCTIONS_SETTINGS.is_file():
+        print("Fresfolio AI instructions directory has not been initialized yet.")
         print("Run: fresfolio init")
         exit()
 

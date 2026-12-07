@@ -7,6 +7,7 @@ import shutil
 from collections import defaultdict
 import re
 import secrets
+import threading
 import unicodedata
 from urllib.parse import quote
 import requests
@@ -27,6 +28,30 @@ if extras_installed:
 APPDIR = Path("~/fresfolio").expanduser()
 APPDB = APPDIR.joinpath("fresfolio.db")
 REFERENCESDB = APPDIR.joinpath("fresfolio_references.db")
+INSTRUCTIONSDIR = tools.INSTRUCTIONSDIR
+INSTRUCTIONS_SETTINGS = tools.INSTRUCTIONS_SETTINGS
+
+# Instructions created by "fresfolio init". They reproduce the formatting rules
+# that fresfolio's renderer expects from AI responses.
+DEFAULT_AI_INSTRUCTIONS_NAME = "fresfolio_formatting"
+DEFAULT_AI_INSTRUCTIONS_DESCRIPTION = "Formatting rules for AI responses rendered by fresfolio."
+DEFAULT_AI_INSTRUCTIONS_CONTENT = r"""Instructions:
+1. Include tables, equations, or code ONLY when directly requested or strictly necessary to answer the prompt.
+2. IF you include a table, format it like this:
+\begin{table}
+[Column Header 1], [Column Header 2]
+[Value 1], [Value 2]
+\end{table}
+- Separate all columns with a comma.
+- Do not use commas inside column values.
+3. IF you include programming code, use standard Markdown code blocks and write the language name right after the opening three backticks (for example: ```python).
+4. IF you include mathematical equations, wrap them in double dollar signs on separate lines:
+$$
+[EQUATION]
+$$
+5. Do not use Markdown headers deeper than level 3 (###).
+6. Format italic text using double underscores: __text__.
+"""
 
 # NOTE: "references" is a reserved SQLite keyword, thus the table name must always be quoted.
 # The project column holds the project UUID (TEXT avoids numeric conversion of UUIDs).
@@ -75,7 +100,8 @@ class AppINIT:
             self.__app_dir_initialized,
             self.__app_db_initialized,
             self.__projects_dir_initialized,
-            self.__references_db_initialized
+            self.__references_db_initialized,
+            self.__instructions_dir_initialized
         ]
         return all(core_conds)
 
@@ -186,6 +212,306 @@ class AppINIT:
         else:
             print("[OK] references database created.")
         return True
+
+    @property
+    def __instructions_dir_initialized(self) -> bool:
+        try:
+            existed = INSTRUCTIONSDIR.exists()
+            INSTRUCTIONSDIR.mkdir(exist_ok=True)
+        except Exception:
+            print("[ERROR] Cannot create AI instructions directory.")
+            tools.log_traceback()
+            return False
+        if existed:
+            print("[OK] AI instructions directory exists.")
+        else:
+            print("[OK] AI instructions directory created.")
+
+        if INSTRUCTIONS_SETTINGS.exists():
+            print("[OK] AI instructions settings exist.")
+            return True
+        try:
+            defaultPath = INSTRUCTIONSDIR.joinpath(f"{DEFAULT_AI_INSTRUCTIONS_NAME}.md")
+            if not defaultPath.exists():
+                tools.write_text_file_atomically(defaultPath, DEFAULT_AI_INSTRUCTIONS_CONTENT)
+            entries = [{
+                "name": DEFAULT_AI_INSTRUCTIONS_NAME,
+                "description": DEFAULT_AI_INSTRUCTIONS_DESCRIPTION,
+                "default": "yes"
+            }]
+            tools.write_text_file_atomically(INSTRUCTIONS_SETTINGS, json.dumps(entries, indent=4) + "\n")
+        except Exception:
+            print("[ERROR] Cannot create AI instructions settings.")
+            tools.log_traceback()
+            return False
+        print("[OK] AI instructions settings created.")
+        return True
+
+
+class InstructionsUtils:
+    """
+    Manages the AI instructions. Every entry is listed in INSTRUCTIONS_SETTINGS
+    (name, description, default) and its content is stored in INSTRUCTIONSDIR/[name].md.
+    """
+
+    NAME_REGEX = re.compile(r'[A-Za-z0-9][A-Za-z0-9_\-]{0,63}')
+    MAX_DESCRIPTION_LENGTH = 300
+    STORAGE_MISSING_MESSAGE = "AI instructions directory not found. Run: fresfolio init"
+    INVALID_NAME_MESSAGE = "Instructions name must start with a letter or digit and contain only letters, digits, '_' or '-' (max 64 characters)."
+    # Read-modify-write cycles of the settings file must not interleave between requests.
+    _lock = threading.Lock()
+
+    @classmethod
+    def is_valid_name(cls, name) -> bool:
+        return isinstance(name, str) and cls.NAME_REGEX.fullmatch(name) is not None
+
+    @staticmethod
+    def instruction_path(name:str) -> Path:
+        return INSTRUCTIONSDIR.joinpath(f"{name}.md")
+
+    @staticmethod
+    def _find(entries:list, name:str) -> int | None:
+        """Names are compared case-insensitively since file systems may be case-insensitive."""
+        key = name.lower()
+        for idx, entry in enumerate(entries):
+            if entry["name"].lower() == key:
+                return idx
+        return None
+
+    @staticmethod
+    def _read_content(path:Path) -> str | None:
+        """Returns the file content or None if the file does not exist."""
+        if not path.is_file():
+            return None
+        return path.read_text(encoding="utf-8")
+
+    @staticmethod
+    def _save_settings(entries:list) -> None:
+        tools.write_text_file_atomically(INSTRUCTIONS_SETTINGS, json.dumps(entries, indent=4) + "\n")
+
+    def _load_settings(self) -> Success[list] | Failure:
+        if not INSTRUCTIONSDIR.is_dir() or not INSTRUCTIONS_SETTINGS.is_file():
+            return Failure(message=self.STORAGE_MISSING_MESSAGE)
+        try:
+            text = INSTRUCTIONS_SETTINGS.read_text(encoding="utf-8")
+            entries = json.loads(text) if text.strip() else []
+        except Exception:
+            tools.log_traceback()
+            return Failure(message=f"Cannot read {INSTRUCTIONS_SETTINGS.name}.")
+        if not isinstance(entries, list):
+            return Failure(message=f"{INSTRUCTIONS_SETTINGS.name} must contain a list.")
+        cleaned = []
+        for entry in entries:
+            if not isinstance(entry, dict) or not self.is_valid_name(entry.get("name")):
+                return Failure(message=f"{INSTRUCTIONS_SETTINGS.name} contains an entry with a missing or invalid name.")
+            if self._find(cleaned, entry["name"]) is not None:
+                return Failure(message=f"Instructions name '{entry['name']}' appears more than once in {INSTRUCTIONS_SETTINGS.name}.")
+            cleaned.append({
+                "name": entry["name"],
+                "description": str(entry.get("description") or ""),
+                "default": "yes" if str(entry.get("default", "no")).strip().lower() == "yes" else "no"
+            })
+        return Success(data=cleaned)
+
+    def _validate_fields(self, name, description, content) -> Success[str] | Failure:
+        """Returns the normalized description."""
+        if not self.is_valid_name(name):
+            return Failure(message=self.INVALID_NAME_MESSAGE)
+        if not isinstance(description, str) or not description.strip():
+            return Failure(message="A short description is required.")
+        description = " ".join(description.split())
+        if len(description) > self.MAX_DESCRIPTION_LENGTH:
+            return Failure(message=f"Description must not exceed {self.MAX_DESCRIPTION_LENGTH} characters.")
+        if not isinstance(content, str) or not content.strip():
+            return Failure(message="Instructions content is empty.")
+        return Success(data=description)
+
+    def get_instructions(self) -> Success[list] | Failure:
+        loaded = self._load_settings()
+        if not loaded.ok:
+            return loaded
+        return Success(data=[
+            {**entry, "file_exists": self.instruction_path(entry["name"]).is_file()}
+            for entry in loaded.data
+        ])
+
+    def get_instruction(self, name) -> Success[dict] | Failure:
+        """Returns the entry along with 'content' (None if the file is missing) and 'file_exists'."""
+        if not self.is_valid_name(name):
+            return Failure(message=f"'{name}' is not a valid instructions name.")
+        loaded = self._load_settings()
+        if not loaded.ok:
+            return loaded
+        idx = self._find(loaded.data, name)
+        if idx is None:
+            return Failure(message=f"Instructions '{name}' not found.")
+        entry = dict(loaded.data[idx])
+        path = self.instruction_path(entry["name"])
+        try:
+            content = self._read_content(path)
+        except Exception:
+            tools.log_traceback()
+            return Failure(message=f"Cannot read file '{path.name}'.")
+        entry.update({"content": content, "file_exists": content is not None})
+        return Success(data=entry)
+
+    def get_default_instructions(self) -> Success[str] | Failure:
+        """Joins the content of all default instructions, following their order in the settings file."""
+        loaded = self._load_settings()
+        if not loaded.ok:
+            return loaded
+        parts = []
+        for entry in loaded.data:
+            if entry["default"] != "yes":
+                continue
+            path = self.instruction_path(entry["name"])
+            try:
+                content = self._read_content(path)
+            except Exception:
+                tools.log_traceback()
+                return Failure(message=f"Cannot read file '{path.name}' of default instructions '{entry['name']}'.")
+            if content is None:
+                return Failure(message=f"File '{path.name}' of default instructions '{entry['name']}' is missing. Edit or disable it in chat settings.")
+            if content.strip():
+                parts.append(content.strip())
+        return Success(data="\n\n".join(parts))
+
+    def instruction_is_created(self, name, description, content, is_default:bool=False) -> Success[None] | Failure:
+        validated = self._validate_fields(name, description, content)
+        if not validated.ok:
+            return validated
+        description = validated.data
+        with self._lock:
+            loaded = self._load_settings()
+            if not loaded.ok:
+                return loaded
+            entries = loaded.data
+            if self._find(entries, name) is not None:
+                return Failure(message=f"Instructions '{name}' already exist.")
+            path = self.instruction_path(name)
+            if path.exists():
+                return Failure(message=f"File '{path.name}' already exists in {INSTRUCTIONSDIR}. Choose another name.")
+            try:
+                tools.write_text_file_atomically(path, content)
+            except Exception:
+                tools.log_traceback()
+                return Failure(message="Cannot save instructions content.")
+            entries.append({"name": name, "description": description, "default": "yes" if is_default else "no"})
+            try:
+                self._save_settings(entries)
+            except Exception:
+                tools.log_traceback()
+                with contextlib.suppress(OSError):
+                    path.unlink()
+                return Failure(message="Cannot save instructions settings.")
+        return Success(data=None)
+
+    def instruction_is_updated(self, old_name, name, description, content) -> Success[None] | Failure:
+        """Updates content and description and renames the entry (and its file) if name changed."""
+        if not self.is_valid_name(old_name):
+            return Failure(message=f"Instructions '{old_name}' not found.")
+        validated = self._validate_fields(name, description, content)
+        if not validated.ok:
+            return validated
+        description = validated.data
+        with self._lock:
+            loaded = self._load_settings()
+            if not loaded.ok:
+                return loaded
+            entries = loaded.data
+            idx = self._find(entries, old_name)
+            if idx is None:
+                return Failure(message=f"Instructions '{old_name}' not found.")
+            other = self._find(entries, name)
+            if other is not None and other != idx:
+                return Failure(message=f"Instructions '{name}' already exist.")
+
+            oldPath = self.instruction_path(entries[idx]["name"])
+            newPath = self.instruction_path(name)
+            renamed = entries[idx]["name"] != name
+            # On case-insensitive file systems a case-only rename points to the same file.
+            samePath = oldPath.exists() and newPath.exists() and oldPath.samefile(newPath)
+            if renamed and newPath.exists() and not samePath:
+                return Failure(message=f"File '{newPath.name}' already exists in {INSTRUCTIONSDIR}. Choose another name.")
+
+            try:
+                tools.write_text_file_atomically(newPath, content)
+            except Exception:
+                tools.log_traceback()
+                return Failure(message="Cannot save instructions content.")
+
+            entries[idx] = {"name": name, "description": description, "default": entries[idx]["default"]}
+            try:
+                self._save_settings(entries)
+            except Exception:
+                tools.log_traceback()
+                if renamed and not samePath:
+                    with contextlib.suppress(OSError):
+                        newPath.unlink()
+                return Failure(message="Cannot save instructions settings.")
+
+            if renamed and not samePath:
+                try:
+                    oldPath.unlink(missing_ok=True)
+                except Exception:
+                    tools.log_traceback()
+        return Success(data=None)
+
+    def instruction_default_is_set(self, name, is_default:bool) -> Success[None] | Failure:
+        if not self.is_valid_name(name):
+            return Failure(message=self.INVALID_NAME_MESSAGE)
+        with self._lock:
+            loaded = self._load_settings()
+            if not loaded.ok:
+                return loaded
+            entries = loaded.data
+            idx = self._find(entries, name)
+            if idx is None:
+                return Failure(message=f"Instructions '{name}' not found.")
+            if is_default:
+                path = self.instruction_path(entries[idx]["name"])
+                try:
+                    content = self._read_content(path)
+                except Exception:
+                    tools.log_traceback()
+                    return Failure(message=f"Cannot read file '{path.name}'.")
+                if content is None:
+                    return Failure(message=f"File '{path.name}' is missing. Edit the instructions to recreate it first.")
+                if not content.strip():
+                    return Failure(message=f"Instructions '{name}' are empty.")
+            entries[idx]["default"] = "yes" if is_default else "no"
+            try:
+                self._save_settings(entries)
+            except Exception:
+                tools.log_traceback()
+                return Failure(message="Cannot save instructions settings.")
+        return Success(data=None)
+
+    def instruction_is_deleted(self, name) -> Success[None] | Failure:
+        if not self.is_valid_name(name):
+            return Failure(message=self.INVALID_NAME_MESSAGE)
+        with self._lock:
+            loaded = self._load_settings()
+            if not loaded.ok:
+                return loaded
+            entries = loaded.data
+            idx = self._find(entries, name)
+            if idx is None:
+                return Failure(message=f"Instructions '{name}' not found.")
+            removed = entries.pop(idx)
+            try:
+                self._save_settings(entries)
+            except Exception:
+                tools.log_traceback()
+                return Failure(message="Cannot delete instructions.")
+            path = self.instruction_path(removed["name"])
+            try:
+                path.unlink(missing_ok=True)
+            except Exception:
+                tools.log_traceback()
+                return Success(data=None, message=f"Instructions removed from the list, but file '{path.name}' could not be deleted.")
+        return Success(data=None)
+
 
 class ProjectsUtils:
 
@@ -1522,10 +1848,45 @@ class AiUtils(ProjectsUtils):
             return Failure(message=f"Cannot read file '{file_path.name}' in prompt")
         return Failure(message=f"Unsupported file type '{file_extension}' in prompt")
 
-    def expand_user_prompt(self, projectID:str, user_prompt:str, resolve_stdout:bool=True) -> Success[dict] | Failure:
+    def _resolve_prompt_instructions(self, line:str, included:set) -> Success[str] | Failure:
+        """
+        Resolves a '@instructions: name' line to the instructions content.
+        Returns an empty string if the instructions must not be appended
+        (already included in this prompt, or default and thus already in the system message).
+        """
+        if ":" not in line:
+            return Failure(message="Use '@instructions: name' to add instructions to the prompt")
+        name = line.split(":", 1)[1].strip()
+        # The name is also accepted inside brackets, e.g. "@instructions: [name]".
+        if name.startswith("[") and name.endswith("]"):
+            name = name[1:-1].strip()
+        if not name:
+            return Failure(message="No name given for @instructions")
+        if name.lower() in included:
+            return Success(data="")
+        instructionResult = InstructionsUtils().get_instruction(name)
+        if not instructionResult.ok:
+            return instructionResult
+        instruction = instructionResult.data
+        included.add(name.lower())
+        if instruction["default"] == "yes":
+            return Success(data="")
+        if instruction["content"] is None:
+            return Failure(message=f"File '{instruction['name']}.md' of instructions '{instruction['name']}' is missing")
+        content = instruction["content"].strip()
+        if not content:
+            return Failure(message=f"Instructions '{instruction['name']}' are empty")
+        return Success(data=content)
+
+    def expand_user_prompt(self, projectID:str, user_prompt:str, resolve_stdout:bool=True, strict_instructions:bool=True) -> Success[dict] | Failure:
+        """
+        strict_instructions=False is used for prompts of previous chat sections: instructions
+        that no longer exist are skipped so that old conversations can still be sent.
+        """
         prompt_lines = user_prompt.split("\n")
         expanded_prompt = []
         to_stdout = None
+        included_instructions = set()
         try:
             for line in prompt_lines:
                 line = line.strip()
@@ -1593,6 +1954,14 @@ class AiUtils(ProjectsUtils):
                         return fileResult
 
                     expanded_prompt.append(fileResult.data)
+                elif line.startswith("@instructions"):
+                    instructionResult = self._resolve_prompt_instructions(line, included_instructions)
+                    if not instructionResult.ok:
+                        if strict_instructions:
+                            return instructionResult
+                        continue
+                    if instructionResult.data:
+                        expanded_prompt.append(instructionResult.data)
                 else:
                     expanded_prompt.append(line)
         except ValueError:
@@ -1614,7 +1983,7 @@ class AiUtils(ProjectsUtils):
                     tools.log_traceback()
                     return Failure(message="Cannot parse a previous chat section")
 
-                expandedResult = self.expand_user_prompt(projectID, previous_user_prompt, resolve_stdout=False)
+                expandedResult = self.expand_user_prompt(projectID, previous_user_prompt, resolve_stdout=False, strict_instructions=False)
                 if not expandedResult.ok:
                     return expandedResult
                 user_prompt = expandedResult.data["expanded_prompt"]

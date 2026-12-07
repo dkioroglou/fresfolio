@@ -7,7 +7,7 @@ import subprocess
 import json
 from datetime import datetime
 from fresfolio.utils import tools
-from fresfolio.utils.classes import ProjectsUtils, AiUtils, RefsUtils
+from fresfolio.utils.classes import ProjectsUtils, AiUtils, RefsUtils, InstructionsUtils
 from operator import itemgetter
 
 extras_installed = tools.has_extras()
@@ -18,6 +18,7 @@ apiroutes = Blueprint('apiroutes', __name__)
 PUTL = ProjectsUtils()
 AIUTL = AiUtils()
 REFUTL = RefsUtils()
+INSTUTL = InstructionsUtils()
 OSname = system().lower()
 
 
@@ -1125,6 +1126,21 @@ def api_submit_prompt_to_ai():
     except Exception:
         return "Failed to parse request data", 400
 
+    if not isinstance(new_user_prompt, str) or not new_user_prompt.strip():
+        return "Prompt is empty", 400
+    if not ai_model:
+        return "No AI model selected", 400
+
+    # Default instructions are checked before anything is sent to the provider.
+    try:
+        defaultsResult = INSTUTL.get_default_instructions()
+    except Exception:
+        tools.log_traceback()
+        return "Failed to load default AI instructions", 400
+    if not defaultsResult.ok:
+        return defaultsResult.message, 400
+    system_instructions = defaultsResult.data
+
     try:
         chatSections = []
         if not oneShotPromptsFlag:
@@ -1143,7 +1159,7 @@ def api_submit_prompt_to_ai():
         return 'Failed to parse user prompt', 400
 
     try:
-        response = tools.get_ai_response(ai_model, chat_history)
+        response = tools.get_ai_response(ai_model, chat_history, system_instructions)
     except Exception:
         tools.log_traceback()
         return 'Failed to get ai response', 400
@@ -1256,4 +1272,93 @@ def api_clear_ai_chat_sections():
         tools.log_traceback()
         return "Error clearing chat sections", 400
     return "", 200
+
+
+# AI INSTRUCTIONS RELATED ROUTES
+# ==============================
+def _flag_is_true(value) -> bool:
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in ("yes", "true", "1")
+
+@apiroutes.route('/api/get-ai-instructions', methods=['POST'])
+def api_get_ai_instructions():
+    try:
+        result = INSTUTL.get_instructions()
+    except Exception:
+        tools.log_traceback()
+        return "Cannot load AI instructions", 400
+    if not result.ok:
+        return result.message, 400
+    return jsonify({"instructions": result.data}), 200
+
+@apiroutes.route('/api/get-ai-instruction', methods=['POST'])
+def api_get_ai_instruction():
+    try:
+        data = request.get_json() or {}
+        result = INSTUTL.get_instruction(data.get('name'))
+    except Exception:
+        tools.log_traceback()
+        return "Cannot load AI instructions", 400
+    if not result.ok:
+        return result.message, 400
+    return jsonify(result.data), 200
+
+@apiroutes.route('/api/create-ai-instruction', methods=['POST'])
+def api_create_ai_instruction():
+    try:
+        data = request.get_json() or {}
+        result = INSTUTL.instruction_is_created(
+            name=data.get('name'),
+            description=data.get('description'),
+            content=data.get('content'),
+            is_default=_flag_is_true(data.get('default', False))
+        )
+    except Exception:
+        tools.log_traceback()
+        return "Cannot create AI instructions", 400
+    if not result.ok:
+        return result.message, 400
+    return "", 200
+
+@apiroutes.route('/api/update-ai-instruction', methods=['POST'])
+def api_update_ai_instruction():
+    try:
+        data = request.get_json() or {}
+        result = INSTUTL.instruction_is_updated(
+            old_name=data.get('oldName'),
+            name=data.get('name'),
+            description=data.get('description'),
+            content=data.get('content')
+        )
+    except Exception:
+        tools.log_traceback()
+        return "Cannot update AI instructions", 400
+    if not result.ok:
+        return result.message, 400
+    return "", 200
+
+@apiroutes.route('/api/set-ai-instruction-default', methods=['POST'])
+def api_set_ai_instruction_default():
+    try:
+        data = request.get_json() or {}
+        result = INSTUTL.instruction_default_is_set(data.get('name'), _flag_is_true(data.get('default', False)))
+    except Exception:
+        tools.log_traceback()
+        return "Cannot change default AI instructions", 400
+    if not result.ok:
+        return result.message, 400
+    return "", 200
+
+@apiroutes.route('/api/delete-ai-instruction', methods=['POST'])
+def api_delete_ai_instruction():
+    try:
+        data = request.get_json() or {}
+        result = INSTUTL.instruction_is_deleted(data.get('name'))
+    except Exception:
+        tools.log_traceback()
+        return "Cannot delete AI instructions", 400
+    if not result.ok:
+        return result.message, 400
+    return jsonify({"message": result.message or ""}), 200
 

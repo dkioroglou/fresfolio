@@ -9,3 +9,4 @@ OPTIMIZED: AI prompt @file directive can now accept full-paths.
 OPTIMIZED: AI prompt now has @stdout directive where the response will be written.
 FEATURE: codeblocks now accept language specification, have syntax highlight and can be copied.
 FEATURE: citations management system has been added.
+OPTIMIZED: model instructions are stored in markdown files instead of hardcoded and can be managed via the chat drawer.
