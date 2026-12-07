@@ -799,7 +799,7 @@ const SectionCard = defineComponent({
                         <!-- SECTION ACTIONS BUTTON END -->
 
                         <!-- SECTION EDIT CONTENT BUTTON START -->
-                        <q-btn v-show="!showEditor" round size="xs" color="warning" icon="subject" @click="getSectionRawContent">
+                        <q-btn v-show="!showEditor" round size="xs" color="primary" icon="subject" @click="getSectionRawContent">
                             <q-tooltip class="bg-teal" :offset="[10, 10]">
                                 Edit section content
                             </q-tooltip>
@@ -807,7 +807,7 @@ const SectionCard = defineComponent({
                         <!-- SECTION EDIT CONTENT BUTTON END -->
 
                         <!-- SECTION CANCEL EDIT BUTTON START -->
-                        <q-btn v-show="showEditor" round size="xs" color="warning" icon="close" @click="cancelSetSectionContent">
+                        <q-btn v-show="showEditor" round size="xs" color="primary" icon="close" @click="cancelSetSectionContent">
                             <q-tooltip class="bg-teal" :offset="[10, 10]">
                                 Cancel
                             </q-tooltip>
@@ -815,7 +815,7 @@ const SectionCard = defineComponent({
                         <!-- SECTION CANCEL EDIT BUTTON END -->
 
                         <!-- SECTION SAVE EDITED CONTENT BUTTON START -->
-                        <q-btn v-show="showEditor" round size="xs" color="warning" icon="save" @click="setSectionContent">
+                        <q-btn v-show="showEditor" round size="xs" color="primary" icon="save" @click="setSectionContent">
                             <q-tooltip class="bg-teal" :offset="[10, 10]">
                                 Save section content
                             </q-tooltip>
