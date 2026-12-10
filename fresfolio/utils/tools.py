@@ -14,6 +14,7 @@ from datetime import datetime
 import json
 import mimetypes
 import os
+import time
 
 _ai_requests_lock = threading.Lock()
 _active_ai_cancel_events = set()
@@ -22,6 +23,12 @@ AI_API_URL = "https://router.requesty.ai/v1/chat/completions"
 AI_CONNECT_TIMEOUT = 30   # seconds allowed to establish the connection
 AI_READ_TIMEOUT = 600     # max seconds of silence between two chunks of the stream
 AI_MAX_ATTEMPTS = 3       # total attempts when a failure looks transient
+AI_MODELS_URL = "https://router.requesty.ai/v1/models"  # Requesty "Model Library"
+AI_MODELS_CACHE_SECONDS = 600  # the library is cached to avoid a request per search
+AI_PRICE_TOKENS = 1_000_000    # library prices are per token, they are shown per 1M tokens
+
+_ai_models_cache_lock = threading.Lock()
+_ai_models_cache = {"time": 0.0, "models": None}
 
 T = TypeVar("T")
 
@@ -610,6 +617,95 @@ def get_ai_response(ai_model: str, conversation_history: list, system_instructio
     finally:
         with _ai_requests_lock:
             _active_ai_cancel_events.discard(cancel_event)
+
+def _first_number(*values) -> float | None:
+    for value in values:
+        if value is None or isinstance(value, bool):
+            continue
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            continue
+    return None
+
+def format_price_per_million(price_per_token: float | None) -> str:
+    if price_per_token is None:
+        return ""
+    return f"{round(price_per_token * AI_PRICE_TOKENS, 4):g}"
+
+def _normalize_library_model(item) -> dict | None:
+    """Converts one entry of the model library to {model, provider, input, output, description, context_window}."""
+    if not isinstance(item, dict):
+        return None
+    model_id = str(item.get("id") or item.get("model") or "").strip()
+    if not model_id:
+        return None
+    pricing = item.get("pricing") if isinstance(item.get("pricing"), dict) else {}
+    input_price = _first_number(item.get("input_price"), pricing.get("prompt"), pricing.get("input"))
+    output_price = _first_number(item.get("output_price"), pricing.get("completion"), pricing.get("output"))
+    # Only an explicit provider is used ("owned_by" is usually a placeholder such as "system").
+    provider = ""
+    for key in ("provider", "provider_name", "vendor"):
+        value = item.get(key)
+        if isinstance(value, str) and value.strip():
+            provider = value.strip()
+            break
+    description = item.get("description")
+    description = " ".join(description.split())[:300] if isinstance(description, str) else ""
+    context = _first_number(item.get("context_window"), item.get("context_length"))
+    return {
+        "model": model_id,
+        "provider": provider,
+        "input": format_price_per_million(input_price),
+        "output": format_price_per_million(output_price),
+        "description": description,
+        "context_window": int(context) if context else None,
+    }
+
+def get_requesty_models(force_refresh: bool = False):
+    """Returns Success with the normalized models of the Requesty Model Library, or Failure."""
+    with _ai_models_cache_lock:
+        cached = _ai_models_cache["models"]
+        if (cached is not None and not force_refresh
+                and time.monotonic() - _ai_models_cache["time"] < AI_MODELS_CACHE_SECONDS):
+            return Success(data=cached)
+
+    api_key = get_app_setting('ai_api_key')
+    if not api_key:
+        return Failure(message="AI API key is not set")
+    try:
+        response = requests.get(
+            AI_MODELS_URL,
+            headers={"Authorization": f"Bearer {api_key}"},
+            timeout=(AI_CONNECT_TIMEOUT, 60)
+        )
+    except requests.exceptions.RequestException:
+        log_traceback()
+        return Failure(message="Cannot reach the Requesty model library.")
+    if response.status_code != 200:
+        return Failure(message=_extract_ai_error(response))
+    try:
+        body = response.json()
+    except ValueError:
+        log_traceback()
+        return Failure(message="The model library returned an invalid response.")
+    items = body.get("data") if isinstance(body, dict) else body
+    if not isinstance(items, list):
+        return Failure(message="The model library returned an unexpected format.")
+
+    models, seen = [], set()
+    for item in items:
+        model = _normalize_library_model(item)
+        if model is None or model["model"].lower() in seen:
+            continue
+        seen.add(model["model"].lower())
+        models.append(model)
+    models.sort(key=lambda m: m["model"].lower())
+
+    with _ai_models_cache_lock:
+        _ai_models_cache["models"] = models
+        _ai_models_cache["time"] = time.monotonic()
+    return Success(data=models)
 
 def is_flat_file(file_full_path:Path) -> bool:
     mime_type, _ = mimetypes.guess_type(str(file_full_path))

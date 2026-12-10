@@ -1686,6 +1686,203 @@ class SectionUtils:
 class AiUtils(ProjectsUtils):
 
     ai_models_fpath = APPDIR.joinpath("ai_models.json")
+    # Read-modify-write cycles of ai_models.json must not interleave between requests.
+    _models_lock = threading.Lock()
+
+    # ---------- ai_models.json / model library ----------
+
+    @staticmethod
+    def _clean_text(value) -> str:
+        return "" if value is None else str(value).strip()
+
+    @staticmethod
+    def _price_value(value) -> float | None:
+        """Extracts the number of a cost, e.g. '$2.5 / 1M' -> 2.5."""
+        match = re.search(r'\d+(?:\.\d+)?(?:[eE][-+]?\d+)?', str(value or ""))
+        return float(match.group(0)) if match else None
+
+    def _cost_differs(self, current:str, library:str) -> bool:
+        if not library:
+            return False
+        a, b = self._price_value(current), self._price_value(library)
+        if a is None or b is None:
+            return current != library
+        return abs(a - b) > 1e-9 * max(1.0, abs(b))
+
+    def load_ai_models(self) -> Success[list] | Failure:
+        if not self.ai_models_fpath.exists():
+            return Success(data=[])
+        try:
+            text = self.ai_models_fpath.read_text(encoding="utf-8")
+            vendors = json.loads(text) if text.strip() else []
+        except Exception:
+            tools.log_traceback()
+            return Failure(message=f"Cannot read {self.ai_models_fpath.name}.")
+        if not isinstance(vendors, list):
+            return Failure(message=f"{self.ai_models_fpath.name} must contain a list.")
+        for vendor in vendors:
+            if not isinstance(vendor, dict):
+                return Failure(message=f"{self.ai_models_fpath.name} has an unexpected format.")
+            vendor.setdefault("models", [])
+            if not isinstance(vendor["models"], list) or not all(isinstance(m, dict) for m in vendor["models"]):
+                return Failure(message=f"{self.ai_models_fpath.name} has an unexpected format.")
+        return Success(data=vendors)
+
+    def _save_ai_models(self, vendors:list) -> None:
+        tools.write_text_file_atomically(self.ai_models_fpath, json.dumps(vendors, indent=4) + "\n")
+
+    @staticmethod
+    def _model_ids(vendors:list) -> set:
+        return {str(m.get("model", "")).lower() for v in vendors for m in v["models"]}
+
+    def search_library_models(self, query:str, refresh:bool=False, limit:int=200) -> Success[dict] | Failure:
+        """Space separated terms must all appear in the model ID, provider or description."""
+        fetched = tools.get_requesty_models(force_refresh=refresh)
+        if not fetched.ok:
+            return fetched
+        loaded = self.load_ai_models()
+        owned = self._model_ids(loaded.data) if loaded.ok else set()
+        terms = [t.lower() for t in str(query or "").split() if t]
+        results = []
+        for model in fetched.data:
+            haystack = f"{model['model']} {model['provider']} {model['description']}".lower()
+            if all(term in haystack for term in terms):
+                results.append({**model, "already_added": model["model"].lower() in owned})
+        return Success(data={"models": results[:limit], "total": len(results)})
+
+    def get_ai_models_cost_updates(self, refresh:bool=False) -> Success[list] | Failure:
+        loaded = self.load_ai_models()
+        if not loaded.ok:
+            return loaded
+        fetched = tools.get_requesty_models(force_refresh=refresh)
+        if not fetched.ok:
+            return fetched
+        library = {m["model"].lower(): m for m in fetched.data}
+        rows = []
+        for vendor in loaded.data:
+            for model in vendor["models"]:
+                modelID = self._clean_text(model.get("model"))
+                if not modelID:
+                    continue
+                current_in = self._clean_text(model.get("input"))
+                current_out = self._clean_text(model.get("output"))
+                lib = library.get(modelID.lower())
+                row = {
+                    "vendor": self._clean_text(vendor.get("vendor")),
+                    "model": modelID,
+                    "name": self._clean_text(model.get("name")),
+                    "input": current_in,
+                    "output": current_out,
+                    "found": lib is not None,
+                    "library_input": "",
+                    "library_output": "",
+                    "changed": False
+                }
+                if lib is not None:
+                    row.update({
+                        "library_input": lib["input"],
+                        "library_output": lib["output"],
+                        "changed": self._cost_differs(current_in, lib["input"]) or self._cost_differs(current_out, lib["output"])
+                    })
+                rows.append(row)
+        return Success(data=rows)
+
+    def ai_models_are_added(self, models) -> Success[list] | Failure:
+        """models: list of {model, provider, name, input, output}. Returns the updated ai_models.json content."""
+        if not isinstance(models, list) or not models:
+            return Failure(message="No models selected.")
+        cleaned, seen = [], set()
+        for item in models:
+            if not isinstance(item, dict):
+                return Failure(message="Invalid model entry.")
+            modelID = self._clean_text(item.get("model"))
+            provider = self._clean_text(item.get("provider"))
+            name = self._clean_text(item.get("name"))
+            if not modelID:
+                return Failure(message="A selected model has no ID.")
+            if not provider:
+                return Failure(message=f"Provider name is required for '{modelID}'.")
+            if not name:
+                return Failure(message=f"Model name is required for '{modelID}'.")
+            if modelID.lower() in seen:
+                return Failure(message=f"Model '{modelID}' is selected more than once.")
+            seen.add(modelID.lower())
+            cleaned.append({
+                "provider": provider,
+                "model": modelID,
+                "name": name,
+                "input": self._clean_text(item.get("input")),
+                "output": self._clean_text(item.get("output"))
+            })
+
+        with self._models_lock:
+            loaded = self.load_ai_models()
+            if not loaded.ok:
+                return loaded
+            vendors = loaded.data
+            owned = self._model_ids(vendors)
+            for item in cleaned:
+                if item["model"].lower() in owned:
+                    return Failure(message=f"Model '{item['model']}' is already in {self.ai_models_fpath.name}.")
+            has_default = any(m.get("default") == "yes" for v in vendors for m in v["models"])
+            for item in cleaned:
+                vendor = next((v for v in vendors if self._clean_text(v.get("vendor")).lower() == item["provider"].lower()), None)
+                if vendor is None:
+                    vendor = {"vendor": item["provider"], "models": []}
+                    vendors.append(vendor)
+                vendor["models"].append({
+                    "model": item["model"],
+                    "name": item["name"],
+                    "input": item["input"],
+                    "output": item["output"],
+                    "default": "no" if has_default else "yes"
+                })
+                has_default = True
+            try:
+                self._save_ai_models(vendors)
+            except Exception:
+                tools.log_traceback()
+                return Failure(message=f"Cannot save {self.ai_models_fpath.name}.")
+        return Success(data=vendors)
+
+    def ai_models_costs_are_updated(self, costs) -> Success[list] | Failure:
+        """costs: list of {model, input, output}. Returns the updated ai_models.json content."""
+        if not isinstance(costs, list) or not costs:
+            return Failure(message="No models selected.")
+        updates = {}
+        for item in costs:
+            if not isinstance(item, dict):
+                return Failure(message="Invalid cost entry.")
+            modelID = self._clean_text(item.get("model"))
+            newInput = self._clean_text(item.get("input"))
+            newOutput = self._clean_text(item.get("output"))
+            if not modelID:
+                return Failure(message="A cost entry has no model ID.")
+            if not newInput or not newOutput:
+                return Failure(message=f"Input and output costs are required for '{modelID}'.")
+            updates[modelID.lower()] = (newInput, newOutput)
+
+        with self._models_lock:
+            loaded = self.load_ai_models()
+            if not loaded.ok:
+                return loaded
+            vendors = loaded.data
+            found = set()
+            for vendor in vendors:
+                for model in vendor["models"]:
+                    key = self._clean_text(model.get("model")).lower()
+                    if key in updates:
+                        model["input"], model["output"] = updates[key]
+                        found.add(key)
+            missing = [m for m in updates if m not in found]
+            if missing:
+                return Failure(message=f"Models not found in {self.ai_models_fpath.name}: " + ", ".join(missing))
+            try:
+                self._save_ai_models(vendors)
+            except Exception:
+                tools.log_traceback()
+                return Failure(message=f"Cannot save {self.ai_models_fpath.name}.")
+        return Success(data=vendors)
 
     def get_chat_sections(self, projectID:str) -> Success[list] | Failure:
         try:

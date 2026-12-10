@@ -1260,6 +1260,59 @@ def api_store_ai_models():
         return "", 400
     return "", 200
 
+# MODEL LIBRARY RELATED ROUTES
+# ============================
+@apiroutes.route('/api/search-library-models', methods=['POST'])
+def api_search_library_models():
+    try:
+        data = request.get_json() or {}
+        result = AIUTL.search_library_models(
+            query=data.get('query') or "",
+            refresh=_flag_is_true(data.get('refresh', False))
+        )
+    except Exception:
+        tools.log_traceback()
+        return "Cannot search the model library", 400
+    if not result.ok:
+        return result.message, 400
+    return jsonify(result.data), 200
+
+@apiroutes.route('/api/get-ai-models-cost-updates', methods=['POST'])
+def api_get_ai_models_cost_updates():
+    try:
+        data = request.get_json() or {}
+        result = AIUTL.get_ai_models_cost_updates(refresh=_flag_is_true(data.get('refresh', False)))
+    except Exception:
+        tools.log_traceback()
+        return "Cannot load the costs of the models", 400
+    if not result.ok:
+        return result.message, 400
+    return jsonify({"models": result.data}), 200
+
+@apiroutes.route('/api/add-ai-models', methods=['POST'])
+def api_add_ai_models():
+    try:
+        data = request.get_json() or {}
+        result = AIUTL.ai_models_are_added(data.get('models'))
+    except Exception:
+        tools.log_traceback()
+        return "Cannot add AI models", 400
+    if not result.ok:
+        return result.message, 400
+    return jsonify({"ai_models": result.data, "message": result.message or ""}), 200
+
+@apiroutes.route('/api/update-ai-models-costs', methods=['POST'])
+def api_update_ai_models_costs():
+    try:
+        data = request.get_json() or {}
+        result = AIUTL.ai_models_costs_are_updated(data.get('costs'))
+    except Exception:
+        tools.log_traceback()
+        return "Cannot update the costs of the models", 400
+    if not result.ok:
+        return result.message, 400
+    return jsonify({"ai_models": result.data}), 200
+
 @apiroutes.route('/api/clear-ai-chat-sections', methods=['POST'])
 def api_clear_ai_chat_sections():
     data = request.get_json()

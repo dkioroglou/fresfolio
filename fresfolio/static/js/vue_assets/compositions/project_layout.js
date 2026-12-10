@@ -991,7 +991,7 @@ const ProjectLayout = defineComponent({
             />
 
             <q-btn
-                v-if="ai_api_key_found && chatModelsAvailable"
+                v-if="ai_api_key_found"
                 round
                 class="q-mr-md"
                 color="primary"

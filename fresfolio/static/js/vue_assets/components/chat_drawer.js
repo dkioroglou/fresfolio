@@ -40,7 +40,17 @@ const ChatDrawer = defineComponent({
             showRearrangeChatSectionsDialog: false,
             chatSectionsOrder: "",
             isSavingChatSectionsOrder: false,
-            showChatSettings: false
+            showChatSettings: false,
+            modelsDialogTab: "my-models",
+            libraryQuery: "",
+            libraryResults: [],
+            libraryTotal: 0,
+            librarySearched: false,
+            isSearchingLibrary: false,
+            isAddingModels: false,
+            costRows: [],
+            isFetchingCosts: false,
+            isUpdatingCosts: false
         }
     },
     watch: {
@@ -55,6 +65,11 @@ const ChatDrawer = defineComponent({
                 this.$refs.chatInput?.focus();
             });
         },
+        modelsDialogTab(tab) {
+            if (tab === 'costs' && !this.costRows.length && !this.isFetchingCosts) {
+                this.fetchCostUpdates(false);
+            }
+        },
         aiApiKeyFound: {
             immediate: true,
             handler(found) {
@@ -62,6 +77,24 @@ const ChatDrawer = defineComponent({
                     this.get_ai_models();
                 }
             }
+        }
+    },
+    computed: {
+        selectedLibraryModels() {
+            return this.libraryResults.filter(r => r.selected && !r.already_added);
+        },
+        canAddLibraryModels() {
+            return this.selectedLibraryModels.length > 0 && this.selectedLibraryModels.every(
+                r => (r.draftProvider || "").trim() && (r.draftName || "").trim()
+            );
+        },
+        selectedCostRows() {
+            return this.costRows.filter(r => r.selected);
+        },
+        canUpdateCosts() {
+            return this.selectedCostRows.length > 0 && this.selectedCostRows.every(
+                r => String(r.newInput ?? "").trim() && String(r.newOutput ?? "").trim()
+            );
         }
     },
     beforeUnmount() {
@@ -291,12 +324,7 @@ const ChatDrawer = defineComponent({
 
                 if (response.ok) {
                     const data = await response.json();
-                    this.ai_models = data['ai_models'];
-                    if (this.ai_models.length !== 0) {
-                        this.getDefaultAiModel();
-                        this.allAiModels = this.ai_models.flatMap(v => v.models.map(m => ({ ...m, vendor: v.vendor })))
-                    }
-                    this.$emit('models-loaded', this.ai_models.length);
+                    this.applyAiModels(data['ai_models'] || []);
                 } else {
                     this.notifyError(await response.text());
                 }
@@ -347,6 +375,158 @@ const ChatDrawer = defineComponent({
                 }
             } catch (error) {
                 console.error(error);
+            }
+        },
+        applyAiModels(aiModels) {
+            this.ai_models = Array.isArray(aiModels) ? aiModels : [];
+            this.allAiModels = this.ai_models.flatMap(v => (v.models || []).map(m => ({ ...m, vendor: v.vendor })));
+            if (!this.selectedModel || !this.allAiModels.some(m => m.model === this.selectedModel)) {
+                this.getDefaultAiModel();
+            }
+            this.$emit('models-loaded', this.ai_models.length);
+        },
+        postJSON(url, payload) {
+            return fetch(url, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                },
+                body: JSON.stringify(payload)
+            });
+        },
+        suggestProvider(modelID) {
+            return modelID.includes("/") ? modelID.split("/")[0] : "";
+        },
+        suggestModelName(modelID) {
+            return modelID.split("/").pop();
+        },
+        async searchLibraryModels(refresh = false) {
+            if (this.isSearchingLibrary) {
+                return;
+            }
+            this.isSearchingLibrary = true;
+            try {
+                const response = await this.postJSON("/api/search-library-models", {
+                    "query": this.libraryQuery || "",
+                    "refresh": refresh
+                });
+                if (response.ok) {
+                    const data = await response.json();
+                    this.libraryResults = (data['models'] || []).map(m => ({
+                        ...m,
+                        selected: false,
+                        draftProvider: m.provider || "",
+                        draftName: "",
+                        draftInput: m.input || "",
+                        draftOutput: m.output || ""
+                    }));
+                    this.libraryTotal = data['total'] || 0;
+                    this.librarySearched = true;
+                } else {
+                    this.notifyError(await response.text());
+                }
+            } catch (error) {
+                console.error(error);
+                this.notifyError("Cannot reach the model library");
+            } finally {
+                this.isSearchingLibrary = false;
+            }
+        },
+        async addSelectedLibraryModels() {
+            const selected = this.selectedLibraryModels;
+            if (!this.canAddLibraryModels) {
+                return;
+            }
+            this.isAddingModels = true;
+            try {
+                const response = await this.postJSON("/api/add-ai-models", {
+                    "models": selected.map(r => ({
+                        "model": r.model,
+                        "provider": (r.draftProvider || "").trim(),
+                        "name": (r.draftName || "").trim(),
+                        "input": String(r.draftInput ?? "").trim(),
+                        "output": String(r.draftOutput ?? "").trim()
+                    }))
+                });
+                if (response.ok) {
+                    const data = await response.json();
+                    this.applyAiModels(data['ai_models']);
+                    selected.forEach(r => {
+                        r.already_added = true;
+                        r.selected = false;
+                    });
+                    this.costRows = [];
+                    this.$q.notify({
+                        message: "Added " + selected.length + " model(s)",
+                        color: 'green',
+                        position: "top-right"
+                    })
+                } else {
+                    this.notifyError(await response.text());
+                }
+            } catch (error) {
+                console.error(error);
+                this.notifyError("Something went wrong");
+            } finally {
+                this.isAddingModels = false;
+            }
+        },
+        async fetchCostUpdates(refresh = false) {
+            this.isFetchingCosts = true;
+            try {
+                const response = await this.postJSON("/api/get-ai-models-cost-updates", {"refresh": refresh});
+                if (response.ok) {
+                    const data = await response.json();
+                    this.costRows = (data['models'] || []).map(r => ({
+                        ...r,
+                        selected: !!(r.found && r.changed),
+                        newInput: r.found && r.library_input ? r.library_input : r.input,
+                        newOutput: r.found && r.library_output ? r.library_output : r.output
+                    }));
+                } else {
+                    this.notifyError(await response.text());
+                }
+            } catch (error) {
+                console.error(error);
+                this.notifyError("Cannot reach the model library");
+            } finally {
+                this.isFetchingCosts = false;
+            }
+        },
+        selectChangedCostRows() {
+            this.costRows.forEach(r => {
+                r.selected = !!(r.found && r.changed);
+            });
+        },
+        async updateSelectedCosts() {
+            if (!this.canUpdateCosts) {
+                return;
+            }
+            this.isUpdatingCosts = true;
+            try {
+                const costs = this.selectedCostRows.map(r => ({
+                    "model": r.model,
+                    "input": String(r.newInput ?? "").trim(),
+                    "output": String(r.newOutput ?? "").trim()
+                }));
+                const response = await this.postJSON("/api/update-ai-models-costs", {"costs": costs});
+                if (response.ok) {
+                    const data = await response.json();
+                    this.applyAiModels(data['ai_models']);
+                    this.$q.notify({
+                        message: "Updated costs of " + costs.length + " model(s)",
+                        color: 'green',
+                        position: "top-right"
+                    })
+                    await this.fetchCostUpdates(false);
+                } else {
+                    this.notifyError(await response.text());
+                }
+            } catch (error) {
+                console.error(error);
+                this.notifyError("Something went wrong");
+            } finally {
+                this.isUpdatingCosts = false;
             }
         }
     },
@@ -454,7 +634,7 @@ const ChatDrawer = defineComponent({
 
                     <q-btn
                         class="q-mr-md"
-                        label="Select model"
+                        label="Manage models"
                         color="primary"
                         @click="showSelectAiModelDialog=true"
                     />
@@ -564,16 +744,34 @@ const ChatDrawer = defineComponent({
                 <q-card style="width: 1200px; max-width: 80vw;" class="model-select-card">
                     <q-card-section class="row items-center q-py-md bg-primary text-white">
                         <q-icon name="smart_toy" size="28px" class="q-mr-sm" />
-                        <div class="text-h6">Select AI Model</div>
+                        <div class="text-h6">Manage AI Models</div>
                         <q-space />
                         <q-btn icon="close" flat round dense v-close-popup />
                     </q-card-section>
 
+                    <q-tabs
+                        v-model="modelsDialogTab"
+                        dense
+                        align="left"
+                        class="text-primary"
+                        active-color="primary"
+                        indicator-color="primary"
+                        narrow-indicator
+                    >
+                        <q-tab name="my-models" icon="list" label="My models" no-caps />
+                        <q-tab name="library" icon="travel_explore" label="Model library" no-caps />
+                        <q-tab name="costs" icon="price_change" label="Update costs" no-caps />
+                    </q-tabs>
+
                     <q-separator />
 
-                    <q-card-section class="q-pa-none" style="max-height: 65vh;">
+                    <q-tab-panels v-model="modelsDialogTab" animated keep-alive>
+                    <q-tab-panel name="my-models" class="q-pa-none">
                         <q-scroll-area style="height: 65vh;">
                             <q-list class="q-pa-md">
+                                <div v-if="!ai_models.length" class="text-grey-7 q-pa-md">
+                                    No models yet. Use the "Model library" tab to add models.
+                                </div>
                                 <q-expansion-item
                                     v-for="vendor in ai_models"
                                     :key="vendor.vendor"
@@ -632,12 +830,151 @@ const ChatDrawer = defineComponent({
                                 </q-expansion-item>
                             </q-list>
                         </q-scroll-area>
-                    </q-card-section>
+                    </q-tab-panel>
+
+                    <q-tab-panel name="library" class="q-pa-md">
+                        <div class="row items-center q-gutter-sm q-mb-sm no-wrap">
+                            <q-input
+                                v-model="libraryQuery"
+                                dense
+                                outlined
+                                clearable
+                                class="col"
+                                placeholder="Search the Requesty model library (e.g. claude sonnet)"
+                                @keydown.enter.prevent="searchLibraryModels(false)"
+                            >
+                                <template v-slot:prepend>
+                                    <q-icon name="search" />
+                                </template>
+                            </q-input>
+                            <q-btn color="primary" label="Search" no-caps :loading="isSearchingLibrary" @click="searchLibraryModels(false)" />
+                            <q-btn flat round color="primary" icon="refresh" :disable="isSearchingLibrary" @click="searchLibraryModels(true)">
+                                <q-tooltip>Reload the model library from Requesty</q-tooltip>
+                            </q-btn>
+                        </div>
+                        <div v-if="librarySearched" class="text-caption text-grey-7 q-mb-sm">
+                            Showing {{ libraryResults.length }} of {{ libraryTotal }} matching models. Costs are per 1M tokens.
+                            Provider and name are required for every selected model.
+                        </div>
+                        <q-scroll-area style="height: 48vh;">
+                            <div v-if="librarySearched && !libraryResults.length" class="text-grey-7 q-pa-md">
+                                No models matched the query.
+                            </div>
+                            <q-list separator>
+                                <q-item v-for="r in libraryResults" :key="r.model" class="q-py-sm">
+                                    <q-item-section side top>
+                                        <q-checkbox v-model="r.selected" :disable="r.already_added" dense />
+                                    </q-item-section>
+                                    <q-item-section>
+                                        <q-item-label class="text-weight-medium">
+                                            {{ r.model }}
+                                            <q-badge v-if="r.already_added" color="grey-7" class="q-ml-sm">already added</q-badge>
+                                        </q-item-label>
+                                        <q-item-label caption>
+                                            <span v-if="r.provider">provider: {{ r.provider }} · </span>
+                                            <q-badge outline color="green" class="q-mr-xs">in {{ r.input || 'NA' }}</q-badge>
+                                            <q-badge outline color="deep-orange" class="q-mr-xs">out {{ r.output || 'NA' }}</q-badge>
+                                            <span v-if="r.context_window">context {{ r.context_window }}</span>
+                                        </q-item-label>
+                                        <q-item-label v-if="r.description" caption lines="2">{{ r.description }}</q-item-label>
+                                        <div v-if="r.selected" class="row q-col-gutter-sm q-mt-xs">
+                                            <q-input
+                                                class="col-3"
+                                                v-model="r.draftProvider"
+                                                dense
+                                                outlined
+                                                label="Provider *"
+                                                :placeholder="suggestProvider(r.model)"
+                                                :error="!(r.draftProvider || '').trim()"
+                                                hide-bottom-space
+                                            />
+                                            <q-input
+                                                class="col-4"
+                                                v-model="r.draftName"
+                                                dense
+                                                outlined
+                                                label="Name *"
+                                                :placeholder="suggestModelName(r.model)"
+                                                :error="!(r.draftName || '').trim()"
+                                                hide-bottom-space
+                                            />
+                                            <q-input class="col-2" v-model="r.draftInput" dense outlined label="Input cost" hide-bottom-space />
+                                            <q-input class="col-2" v-model="r.draftOutput" dense outlined label="Output cost" hide-bottom-space />
+                                        </div>
+                                    </q-item-section>
+                                </q-item>
+                            </q-list>
+                        </q-scroll-area>
+                        <div class="row items-center q-mt-md">
+                            <div class="text-caption text-grey-7">{{ selectedLibraryModels.length }} selected</div>
+                            <q-space />
+                            <q-btn
+                                color="primary"
+                                no-caps
+                                label="Add selected models"
+                                :disable="!canAddLibraryModels"
+                                :loading="isAddingModels"
+                                @click="addSelectedLibraryModels"
+                            />
+                        </div>
+                    </q-tab-panel>
+
+                    <q-tab-panel name="costs" class="q-pa-md">
+                        <div class="row items-center q-mb-sm">
+                            <div class="text-caption text-grey-7">
+                                Compare the costs of your models with the Requesty model library (costs per 1M tokens).
+                            </div>
+                            <q-space />
+                            <q-btn flat no-caps color="primary" icon="refresh" label="Fetch latest costs" :loading="isFetchingCosts" @click="fetchCostUpdates(true)" />
+                        </div>
+                        <q-scroll-area style="height: 48vh;">
+                            <div v-if="!costRows.length && !isFetchingCosts" class="text-grey-7 q-pa-md">
+                                No models to compare.
+                            </div>
+                            <q-list separator>
+                                <q-item v-for="r in costRows" :key="r.vendor + '-' + r.model" class="q-py-sm">
+                                    <q-item-section side top>
+                                        <q-checkbox v-model="r.selected" dense />
+                                    </q-item-section>
+                                    <q-item-section>
+                                        <q-item-label class="text-weight-medium">
+                                            {{ r.name || r.model }}
+                                            <span class="text-caption text-grey-7">{{ r.vendor }} · {{ r.model }}</span>
+                                            <q-badge v-if="!r.found" color="grey-7" class="q-ml-sm">not in library</q-badge>
+                                            <q-badge v-else-if="r.changed" color="orange" class="q-ml-sm">cost changed</q-badge>
+                                            <q-badge v-else outline color="green" class="q-ml-sm">up to date</q-badge>
+                                        </q-item-label>
+                                        <q-item-label caption>
+                                            current: in {{ r.input || 'NA' }} · out {{ r.output || 'NA' }}
+                                            <span v-if="r.found"> | library: in {{ r.library_input || 'NA' }} · out {{ r.library_output || 'NA' }}</span>
+                                        </q-item-label>
+                                        <div v-if="r.selected" class="row q-col-gutter-sm q-mt-xs">
+                                            <q-input class="col-3" v-model="r.newInput" dense outlined label="New input cost" hide-bottom-space />
+                                            <q-input class="col-3" v-model="r.newOutput" dense outlined label="New output cost" hide-bottom-space />
+                                        </div>
+                                    </q-item-section>
+                                </q-item>
+                            </q-list>
+                        </q-scroll-area>
+                        <div class="row items-center q-mt-md">
+                            <q-btn flat no-caps color="primary" label="Select changed" :disable="!costRows.length" @click="selectChangedCostRows" />
+                            <q-space />
+                            <q-btn
+                                color="primary"
+                                no-caps
+                                label="Update selected costs"
+                                :disable="!canUpdateCosts"
+                                :loading="isUpdatingCosts"
+                                @click="updateSelectedCosts"
+                            />
+                        </div>
+                    </q-tab-panel>
+                    </q-tab-panels>
 
                     <q-separator />
 
                     <q-card-actions align="right" class="q-pa-md">
-                        <div class="q-mr-auto text-caption text-grey-7" v-if="selectedModel">
+                        <div class="q-mr-auto text-caption text-grey-7" v-if="selectedModel && modelsDialogTab === 'my-models'">
                             Selected as default: <span class="text-weight-medium text-primary">{{ selectedModel }}</span>
                         </div>
                     </q-card-actions>
