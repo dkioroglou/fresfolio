@@ -711,6 +711,6 @@ def is_flat_file(file_full_path:Path) -> bool:
     mime_type, _ = mimetypes.guess_type(str(file_full_path))
     if mime_type:
         return mime_type.startswith("text/") or mime_type in {
-            "application/json", "application/xml", "application/javascript",
+            "application/json", "application/xml", "application/javascript", "application/yaml"
         }
     return False
