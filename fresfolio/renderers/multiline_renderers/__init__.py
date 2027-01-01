@@ -915,6 +915,7 @@ class HtmlOmilayersTableTag:
                 nLayers = len(tools.get_omilayers(projectID, DBpath))
             else:
                 nLayers = 0
+                layer_exists = 0
                 omi = Omilayers(str(DBFullPath))
                 layerInfo = ""
 
@@ -961,7 +962,9 @@ class HtmlOmilayersTableTag:
                         filesJSON.append(render_tmpJSON(tmpJSON))
                         tmpJSON = {}
 
-                tmpJSON[field] = value
+                # The project info is stored above and must not be replaced by the project name.
+                if field != 'project':
+                    tmpJSON[field] = value
 
         if len(tmpJSON) != 0:
             filesJSON.append(render_tmpJSON(tmpJSON))

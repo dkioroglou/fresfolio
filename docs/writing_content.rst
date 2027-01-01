@@ -209,7 +209,7 @@ Creates a list of files that open with a click:
 What happens when you click a file depends on its type:
 
 * **Text files** (``.txt``, ``.md``, ``.csv``, ``.tsv``, ``.json``, ``.tex``, ``.py``, ``.R``, ``.sh``) open in the built-in editor, where you can change them.
-* **Word, Excel and PowerPoint files** open with the default program of the computer that runs *fresfolio*. This does not currently work on Windows. Open such files from the file manager instead.
+* **Word, Excel and PowerPoint files** open with the default program of the computer that runs *fresfolio*.
 * **Other files**, such as PDFs, open in the browser.
 
 Files that do not exist are shown in red. Clicking a missing text file opens an empty editor, and saving creates the file. Its folder must already exist.

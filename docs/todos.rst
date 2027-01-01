@@ -12,6 +12,3 @@ Every project has its own todo list. Open it with the clipboard button at the to
 
 The circle shows the percentage of completed todos. When you search, it refers only to the todos found.
 
-.. warning::
-
-    Clear the search field before editing the text of a todo. Editing while a search is active can change a different todo.

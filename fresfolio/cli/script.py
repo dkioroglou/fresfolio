@@ -164,11 +164,14 @@ def set_project_path(path):
         projectPath = Path(path).resolve()
     projectName = projectPath.name
     PUTL = ProjectsUtils()
-    if not PUTL.project_exists(projectName):
+    exists = PUTL.project_exists(projectName)
+    if not exists.ok:
+        exit(exists.message)
+    if not exists.data:
         exit(f"'{projectName}' is not a name of an existing project.")
-    if not PUTL.project_path_is_set(projectName, projectPath):
-        print("Cannot set project path.")
-        exit()
+    result = PUTL.project_path_is_set(projectName, projectPath)
+    if not result.ok:
+        exit(result.message)
     print("Project path has been changed.")
 
 @frescli.command()

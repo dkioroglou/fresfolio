@@ -165,7 +165,7 @@ const Todos = defineComponent({
                     body: JSON.stringify(
                         {
                             "projectID": this.projectid,
-                            "todoID": this.todos[todoIDX]['id'],
+                            "todoID": this.filteredTodos[todoIDX]['id'],
                             "newTodoText": scope.value 
                         }
                     )

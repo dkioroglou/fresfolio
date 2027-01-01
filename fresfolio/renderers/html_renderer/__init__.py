@@ -379,6 +379,7 @@ class PDFRenderer:
                 "figures": PDFFiguresTag,
                 "files": PDFFilesTag,
                 "omitable": PDFOmilayersTableTag,
+                "process": PDFProcessTag,
                 }
 
         self.syntax_error_message = '#text(fill: rgb("#ff4646"))[Syntax error]'
@@ -419,7 +420,7 @@ class PDFRenderer:
     @property
     def _flush_buffer(self):
         if self.buffer or self.tag_args:
-            customRenderedTags = ['figures', 'table', 'files', 'omitable']
+            customRenderedTags = ['figures', 'table', 'files', 'omitable', 'process']
             try:
                 rendererCLS = self.pdf_tags[self.begin_tag]
             except Exception:
@@ -454,6 +455,11 @@ class PDFRenderer:
                         filesJSON = renderer.render_lines()
                         for JSON in filesJSON:
                             self._addTEXTToLastInsertedContent(JSON)
+                elif self.begin_tag == "process":
+                    self._addNewContentToLastContainer(self.begin_tag)
+                    renderer = rendererCLS(self.projectName, self.buffer)
+                    for JSON in renderer.render_lines():
+                        self._addTEXTToLastInsertedContent(JSON)
                 elif self.tag_args:
                     self._addNewContentToLastContainer(self.begin_tag)
                     renderer = rendererCLS(self.buffer, self.tag_args)

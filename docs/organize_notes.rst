@@ -57,10 +57,6 @@ Open a chapter and use the gear button at the top right of the page. You will be
 * **Keep sections**: the sections stay in the project without belonging to a chapter. You can find them with the :doc:`search <search_notes>` and add them to another chapter with **Rearrange sections**.
 * **Delete sections**: the sections are deleted, even if they are also used in other chapters. This cannot be undone.
 
-.. warning::
-
-    Deleting a notebook or chapter together with its sections does not delete the files of those sections. Their folders remain in ``sections``. A section created later may get the same ID and show these old files as its own. To avoid this, delete sections that have files one by one, or remove the leftover folders yourself.
-
 Buttons at the top of the page
 ------------------------------
 

@@ -17,7 +17,6 @@ Saving also closes the editor. The **X** button closes it without saving.
 .. warning::
 
     * There is no automatic saving. The **X** button discards your changes without asking.
-    * If an error appears while saving, the editor closes and the changes are lost. For long texts, copy your text before saving.
     * If the same section is open in two windows, the last one saved replaces the other.
 
 Several empty lines in a row are reduced to one when saving.

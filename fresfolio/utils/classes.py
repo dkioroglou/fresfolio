@@ -886,6 +886,8 @@ class ProjectsUtils:
                     VALUES (?,?,?)
                     """
                     c.execute(query, (chapterName, notebookID, today))
+                    # A reused chapter ID must not inherit the section links of a deleted chapter.
+                    c.execute("DELETE FROM chapters_sections_links WHERE chapterID=(?)", (c.lastrowid,))
                     conn.commit()
         except Exception:
             tools.log_traceback()
@@ -1354,6 +1356,14 @@ class ProjectsUtils:
             sectionsIDs.extend(sectionsIDsResult.data)
         return Success(data=list(set(sectionsIDs)))
 
+    @staticmethod
+    def _delete_sections_directories(projectDirectory:str, sectionsIDs:list) -> None:
+        """Deletes the directories of the given sections. Sections without a directory are skipped."""
+        for sectionID in sectionsIDs:
+            sectionDirPath = Path(projectDirectory).joinpath(f"sections/{sectionID}")
+            if sectionDirPath.exists():
+                shutil.rmtree(sectionDirPath)
+
     def notebook_is_deleted(self, projectID:str, notebookID:int, keep_sections:bool) -> Success[None] | Failure:
         projectDirectory, projectDB = tools.get_paths_for_project_dir_and_db(projectID)
         try:
@@ -1374,11 +1384,20 @@ class ProjectsUtils:
                         query = f"DELETE FROM chapters_sections_links WHERE sectionID IN ({placeholders})"
                         c.execute(query, sectionsIDs)
 
+                    # Must run before the chapters are deleted, since it looks up their IDs.
+                    query = """
+                    DELETE FROM chapters_sections_links
+                    WHERE chapterID IN (SELECT id FROM chapters WHERE notebookID=(?))
+                    """
+                    c.execute(query, (notebookID,))
+
                     query = "DELETE FROM chapters WHERE notebookID=(?)"
                     c.execute(query, (notebookID,))
 
                     query = "DELETE FROM notebooks WHERE id=(?)"
                     c.execute(query, (notebookID,))
+                    # Before the commit, so that the database is unchanged if files cannot be deleted.
+                    self._delete_sections_directories(projectDirectory, sectionsIDs)
                     conn.commit()
             return Success(data=None)
         except Exception:
@@ -1404,8 +1423,13 @@ class ProjectsUtils:
                         query = f"DELETE FROM chapters_sections_links WHERE sectionID IN ({placeholders})"
                         c.execute(query, sectionsIDs)
 
+                    query = "DELETE FROM chapters_sections_links WHERE chapterID=(?)"
+                    c.execute(query, (chapterID,))
+
                     query = "DELETE FROM chapters WHERE id=(?)"
                     c.execute(query, (chapterID,))
+                    # Before the commit, so that the database is unchanged if files cannot be deleted.
+                    self._delete_sections_directories(projectDirectory, sectionsIDs)
                     conn.commit()
             return Success(data=None)
         except Exception:

@@ -136,14 +136,13 @@ const OmilayersRenderer = {
                         color: 'green',
                         position: "top-right"
                     })
-                    this.availableOmilayers = this.availableOmilayers.filter(item => item.name !== fileJSON['layer'])
-                    this.cJSON['html'][fJSONIDX]['layer'] = "";
-                    this.cJSON['html'][fJSONIDX]['nLayers'] = this.cJSON['html'][fJSONIDX]['nLayers'] -1;
-                    this.cJSON['html'][fJSONIDX]['layer_exists'] = 0;
-                    this.cJSON['html'][fJSONIDX]['layerInfo'] = "";
+                    this.availableOmilayers = this.availableOmilayers.filter(item => item.name !== layerName)
+                    // Hide the viewer only if it displays the deleted layer
+                    if (this.selectedLayer === layerName) {
+                        this.selectedLayer = null;
+                    }
                 } else {
                     const responseText = await response.text();
-                    this.showSetSelectedOmilayerDescriptionDialog = false;
                     this.$q.notify({
                         message: responseText,
                         color: 'negative',
@@ -152,7 +151,6 @@ const OmilayersRenderer = {
                 }
             } catch (error) {
                 console.error(error);
-                this.showSetSelectedOmilayerDescriptionDialog = false;
             }
 
         },
@@ -431,7 +429,7 @@ const OmilayersRenderer = {
                                             color="negative" 
                                             size="sm" 
                                             icon="delete"
-                                            @click="() => { selectedOmilayersJSON['layer'] = JSON['name']; deleteSelectedLayer(selectedOmilayersJSON, selectedOmilayersIDX); }"
+                                            @click="deleteSelectedLayer(JSON['name'])"
                                         >
                                             <q-tooltip>Delete layer</q-tooltip>
                                         </q-btn>

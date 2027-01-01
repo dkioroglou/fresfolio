@@ -1,3 +1,4 @@
+import os
 import traceback
 from flask import Blueprint, jsonify, request, send_from_directory, Response
 from pathlib import Path
@@ -713,13 +714,20 @@ def get_filepath(projectid, filename):
         return f"File {filePath} does not exist.", 400
 
     if fileExtention in docExtensions:
-        fileViewer = {
-                "linux"  : "xdg-open",
-                "windows": "start",
-                "osx"    : "open",
-                "darwin" : "open"
-                }
-        subprocess.run([fileViewer[OSname], filePath], capture_output=True, check=False, text=True)
+        if OSname == "windows":
+            # "start" is a cmd.exe builtin and not a program, thus it cannot be run directly.
+            try:
+                os.startfile(filePath)
+            except OSError:
+                tools.log_traceback()
+                return f"Cannot open file {filePath}.", 400
+        else:
+            fileViewer = {
+                    "linux"  : "xdg-open",
+                    "osx"    : "open",
+                    "darwin" : "open"
+                    }
+            subprocess.run([fileViewer[OSname], filePath], capture_output=True, check=False, text=True)
         return '', 204 
     elif fileExtention in flatExtensions:
         if Path(filePath).exists():
@@ -964,7 +972,18 @@ def app_api_sections_to_pdf():
                                         """
                     elif contentJSON['type'] == 'figures':
                         for figJSON in contentJSON['text']:
-                            if figJSON['file_exists'] == 1:
+                            if figJSON.get('url'):
+                                # Typst cannot load images from the web, so a link is shown instead.
+                                figURL = figJSON['url'].replace('\\', '\\\\').replace('"', '\\"')
+                                contentText = f"""
+                                                #figure(
+                                                    link("{figURL}"),
+                                                    kind: image,
+                                                    caption: [{figJSON['caption']}],
+                                                )
+                                                """
+                                pdf_content.append(contentText)
+                            elif figJSON['file_exists'] == 1:
                                 contentText = f"""
                                                 #figure(
                                                     image("{figJSON['figure_path']}", width: 100%),

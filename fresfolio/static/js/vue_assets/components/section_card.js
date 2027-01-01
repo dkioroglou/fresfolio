@@ -195,8 +195,8 @@ const SectionCard = defineComponent({
                     this.sectionData['content'] = data['sectionData']['content']
                     this.showEditor = false;
                 } else {
+                    // The editor stays open so that unsaved changes are not lost
                     const responseText = await response.text();
-                    this.showEditor = false;
                     this.$q.notify({
                         message: responseText,
                         color: 'negative',
@@ -205,6 +205,11 @@ const SectionCard = defineComponent({
                 }
             } catch (error) {
                 console.error(error);
+                this.$q.notify({
+                    message: "Section could not be saved",
+                    color: 'negative',
+                    position: "top-right"
+                })
             }
         },
         async setSectionTitle() {
