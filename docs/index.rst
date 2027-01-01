@@ -9,24 +9,22 @@ Welcome to fresfolio documentation!
    :maxdepth: 1
 
    self
-   installation
-   first_step_after_installation
-   start_fresfolio
-   create_project
-   creating_notebooks_chapters_and_sections
-   section_anatomy
-   section_content
-   import_projects
-   omilayers
-   chat_with_ai
-   create_rag
+   getting_started
+   projects
+   organize_notes
+   sections
+   writing_content
+   search_notes
+   citations
+   todos
+   export_pdf
+   share_projects
+   data_layers
+   processes
+   ai_chat
+   troubleshooting
 
 |br|
-
-.. image:: images/fresfolio_logo.svg
-   :width: 200
-   :alt: fresfolio_logo
-   :align: left
 
 .. raw:: html
 
@@ -43,8 +41,25 @@ The rationale behind *fresfolio* is the following:
 * Each notebook has one or more **Chapters**. 
 * Each chapter has one or more **Sections**.
 
-.. image:: images/fresfolio_overview.png
-   :alt: fresfolio_overview
-   :align: center
+For example:
+
+.. code-block:: text
+
+    Project: gut_microbiome
+    ├── Notebook: Literature
+    │   └── Chapter: Reviews
+    │       ├── Section: Key findings
+    │       └── Section: Open questions
+    └── Notebook: Analysis
+        ├── Chapter: Quality control
+        └── Chapter: Statistics
+
+Sections are where you write. They can contain text, tables, figures, files, equations, code and citations.
+
+**Where to start**
+
+* New to *fresfolio*? Read :doc:`getting_started`, :doc:`projects` and :doc:`organize_notes`.
+* Want to know what you can write in a section? See :doc:`writing_content`.
+* Something does not work as expected? See :doc:`troubleshooting`.
 
 |br|

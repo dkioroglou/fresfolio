@@ -23,7 +23,7 @@ copyright = '2025, Dimitrios Kioroglou'
 author = 'Dimitrios Kioroglou'
 
 # The full version, including alpha/beta/rc tags
-release = '0.2.0'
+release = '0.4.0'
 
 
 # -- General configuration ---------------------------------------------------

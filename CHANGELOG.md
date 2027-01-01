@@ -1,4 +1,4 @@
-# v0.3.4 New features and bugfix Release
+# v0.4.0 New features and bugfix Release
 This is a bug fix release for various issues discovered after the release v0.3.3. Also new features have been added.
 
 ## What's Changed
