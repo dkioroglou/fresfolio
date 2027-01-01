@@ -1869,6 +1869,41 @@ class AiUtils(ProjectsUtils):
                 return Failure(message=f"Cannot save {self.ai_models_fpath.name}.")
         return Success(data=vendors)
 
+    def ai_model_is_deleted(self, vendorName, modelID) -> Success[list] | Failure:
+        """
+        Deletes the model from the given vendor. A vendor left without models is also removed.
+        Returns the updated ai_models.json content.
+        """
+        vendorName = self._clean_text(vendorName)
+        modelID = self._clean_text(modelID)
+        if not modelID:
+            return Failure(message="No model selected.")
+
+        with self._models_lock:
+            loaded = self.load_ai_models()
+            if not loaded.ok:
+                return loaded
+            vendors = loaded.data
+            deleted = False
+            remaining = []
+            for vendor in vendors:
+                if self._clean_text(vendor.get("vendor")) == vendorName:
+                    kept = [m for m in vendor["models"] if self._clean_text(m.get("model")) != modelID]
+                    if len(kept) != len(vendor["models"]):
+                        deleted = True
+                        vendor["models"] = kept
+                        if not kept:
+                            continue
+                remaining.append(vendor)
+            if not deleted:
+                return Failure(message=f"Model '{modelID}' not found in {self.ai_models_fpath.name}.")
+            try:
+                self._save_ai_models(remaining)
+            except Exception:
+                tools.log_traceback()
+                return Failure(message=f"Cannot save {self.ai_models_fpath.name}.")
+        return Success(data=remaining)
+
     def ai_models_costs_are_updated(self, costs) -> Success[list] | Failure:
         """costs: list of {model, input, output}. Returns the updated ai_models.json content."""
         if not isinstance(costs, list) or not costs:

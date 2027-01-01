@@ -50,7 +50,8 @@ const ChatDrawer = defineComponent({
             isAddingModels: false,
             costRows: [],
             isFetchingCosts: false,
-            isUpdatingCosts: false
+            isUpdatingCosts: false,
+            isDeletingModel: false
         }
     },
     watch: {
@@ -359,6 +360,51 @@ const ChatDrawer = defineComponent({
             model.default = 'yes'
             this.showSelectAiModelDialog = false;
             this.storeAiModels();
+        },
+        confirmDeleteAiModel(vendorName, model) {
+            this.$q.dialog({
+                title: "Delete model?",
+                message: "'" + (model.name || model.model) + "' (" + model.model + ") will be removed from your models."
+                    + (model.default === 'yes' ? " This is your default model, so you will need to set a new default." : ""),
+                cancel: true,
+                persistent: true
+            }).onOk(() => {
+                this.deleteAiModel(vendorName, model.model);
+            });
+        },
+        async deleteAiModel(vendorName, modelID) {
+            if (this.isDeletingModel) {
+                return;
+            }
+            this.isDeletingModel = true;
+            try {
+                const response = await this.postJSON("/api/delete-ai-model", {
+                    "vendor": vendorName,
+                    "model": modelID
+                });
+                if (response.ok) {
+                    const data = await response.json();
+                    this.applyAiModels(data['ai_models']);
+                    // Let the deleted model be added again from the current library results.
+                    const owned = new Set(this.allAiModels.map(m => String(m.model).toLowerCase()));
+                    this.libraryResults.forEach(r => {
+                        r.already_added = owned.has(r.model.toLowerCase());
+                    });
+                    this.costRows = [];
+                    this.$q.notify({
+                        message: "Model deleted",
+                        color: 'green',
+                        position: "top-right"
+                    })
+                } else {
+                    this.notifyError(await response.text());
+                }
+            } catch (error) {
+                console.error(error);
+                this.notifyError("Something went wrong");
+            } finally {
+                this.isDeletingModel = false;
+            }
         },
         async storeAiModels() {
             try {
@@ -812,18 +858,31 @@ const ChatDrawer = defineComponent({
                                             </q-item-section>
 
                                             <q-item-section side top>
-                                                <q-btn
-                                                    flat
-                                                    round
-                                                    dense
-                                                    :icon="m.default === 'yes' ? 'star' : 'star_border'"
-                                                    :color="m.default === 'yes' ? 'amber' : 'grey-5'"
-                                                    @click.stop="setAiModelDefault(vendor.vendor, m.model)"
-                                                >
-                                                    <q-tooltip>
-                                                        {{ m.default === 'yes' ? 'Default model' : 'Set as default' }}
-                                                    </q-tooltip>
-                                                </q-btn>
+                                                <div class="row items-center no-wrap q-gutter-xs">
+                                                    <q-btn
+                                                        flat
+                                                        round
+                                                        dense
+                                                        :icon="m.default === 'yes' ? 'star' : 'star_border'"
+                                                        :color="m.default === 'yes' ? 'amber' : 'grey-5'"
+                                                        @click.stop="setAiModelDefault(vendor.vendor, m.model)"
+                                                    >
+                                                        <q-tooltip>
+                                                            {{ m.default === 'yes' ? 'Default model' : 'Set as default' }}
+                                                        </q-tooltip>
+                                                    </q-btn>
+                                                    <q-btn
+                                                        flat
+                                                        round
+                                                        dense
+                                                        icon="delete"
+                                                        color="negative"
+                                                        :disable="isDeletingModel"
+                                                        @click.stop="confirmDeleteAiModel(vendor.vendor, m)"
+                                                    >
+                                                        <q-tooltip>Delete model</q-tooltip>
+                                                    </q-btn>
+                                                </div>
                                             </q-item-section>
                                         </q-item>
                                     </q-list>

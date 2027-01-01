@@ -1378,6 +1378,18 @@ def api_add_ai_models():
         return result.message, 400
     return jsonify({"ai_models": result.data, "message": result.message or ""}), 200
 
+@apiroutes.route('/api/delete-ai-model', methods=['POST'])
+def api_delete_ai_model():
+    try:
+        data = request.get_json() or {}
+        result = AIUTL.ai_model_is_deleted(data.get('vendor'), data.get('model'))
+    except Exception:
+        tools.log_traceback()
+        return "Cannot delete AI model", 400
+    if not result.ok:
+        return result.message, 400
+    return jsonify({"ai_models": result.data}), 200
+
 @apiroutes.route('/api/update-ai-models-costs', methods=['POST'])
 def api_update_ai_models_costs():
     try:
