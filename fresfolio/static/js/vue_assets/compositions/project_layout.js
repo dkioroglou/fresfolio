@@ -10,6 +10,7 @@ import ChatDrawer from '/static/js/vue_assets/components/chat_drawer.js';
 import ProcessesDrawer from '/static/js/vue_assets/components/processes_drawer.js';
 import AceEditorPanel from '/static/js/vue_assets/components/ace_editor_panel.js';
 import CitationsManager from '/static/js/vue_assets/components/citations_manager.js';
+import ExportProject from '/static/js/vue_assets/components/export_project.js';
 
 const ProjectLayout = defineComponent({
     components: {
@@ -22,7 +23,8 @@ const ProjectLayout = defineComponent({
         ChatDrawer,
         ProcessesDrawer,
         AceEditorPanel,
-        CitationsManager
+        CitationsManager,
+        ExportProject
     },
     props:['selectedProjectID', 'selectedProjectName'],
     data () {
@@ -79,7 +81,8 @@ const ProjectLayout = defineComponent({
             logViewerContent: "",
             showLogViewer: false,
             initChecks: {},
-            showCitationsManager: false
+            showCitationsManager: false,
+            showExportProject: false
         }
     },
     methods: {
@@ -1059,6 +1062,10 @@ const ProjectLayout = defineComponent({
                             <q-item-section>Select project</q-item-section>
                         </q-item>
 
+                        <q-item clickable v-close-popup @click="showExportProject = true">
+                            <q-item-section>Export project</q-item-section>
+                        </q-item>
+
                         <q-item clickable v-close-popup @click="getFresfolioLog">
                             <q-item-section>View log</q-item-section>
                         </q-item>
@@ -1675,6 +1682,14 @@ const ProjectLayout = defineComponent({
                 @get-view="getView"
             />
             <!-- CITATIONS MANAGER END -->
+
+            <!-- EXPORT PROJECT START -->
+            <export-project
+                v-model="showExportProject"
+                :project-id="selectedProjectID"
+                :project-name="selectedProjectName"
+            />
+            <!-- EXPORT PROJECT END -->
 
             <!-- FRESFOLIO LOG VIEWER DIALOG START -->
             <q-dialog v-model="showLogViewer">

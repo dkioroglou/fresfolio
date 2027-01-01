@@ -8,6 +8,7 @@ import json
 from datetime import datetime
 from fresfolio.utils import tools
 from fresfolio.utils.classes import ProjectsUtils, AiUtils, RefsUtils, InstructionsUtils
+from fresfolio.utils.project_transfer import ProjectTransferUtils
 from operator import itemgetter
 
 extras_installed = tools.has_extras()
@@ -19,6 +20,7 @@ PUTL = ProjectsUtils()
 AIUTL = AiUtils()
 REFUTL = RefsUtils()
 INSTUTL = InstructionsUtils()
+TRANSFERUTL = ProjectTransferUtils()
 OSname = system().lower()
 
 
@@ -543,6 +545,62 @@ def app_api_get_section_directory_tree():
         return result.message, 400
     return jsonify(result.data)
 
+
+
+# EXPORT / IMPORT RELATED ROUTES
+# ==============================
+@apiroutes.route('/api/list-directories', methods=['POST'])
+def app_api_list_directories():
+    try:
+        data = request.get_json() or {}
+        result = TRANSFERUTL.list_directories(data.get('path'))
+        if not result.ok:
+            return result.message, 400
+        return jsonify(result.data), 200
+    except Exception:
+        tools.log_traceback()
+        return "Something went wrong", 400
+
+@apiroutes.route('/api/get-project-export-tree', methods=['POST'])
+def app_api_get_project_export_tree():
+    try:
+        data = request.get_json()
+        result = TRANSFERUTL.get_export_tree(data['projectID'])
+        if not result.ok:
+            return result.message, 400
+        return jsonify(result.data), 200
+    except Exception:
+        tools.log_traceback()
+        return "Something went wrong", 400
+
+@apiroutes.route('/api/export-project', methods=['POST'])
+def app_api_export_project():
+    try:
+        data = request.get_json()
+        result = TRANSFERUTL.project_is_exported(
+            projectID=data['projectID'],
+            destination=data.get('destination'),
+            selection=data.get('selection'),
+            include_section_files=bool(data.get('includeSectionFiles', True))
+        )
+        if not result.ok:
+            return result.message, 400
+        return jsonify(result.data), 200
+    except Exception:
+        tools.log_traceback()
+        return "Something went wrong", 400
+
+@apiroutes.route('/api/import-project', methods=['POST'])
+def app_api_import_project():
+    try:
+        data = request.get_json() or {}
+        result = TRANSFERUTL.project_directory_is_imported(data.get('path'))
+        if not result.ok:
+            return result.message, 400
+        return jsonify({"projectName": result.data, "message": result.message}), 200
+    except Exception:
+        tools.log_traceback()
+        return "Something went wrong", 400
 
 
 # REFERENCES RELATED ROUTES

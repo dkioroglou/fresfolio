@@ -617,7 +617,7 @@ class ProjectsUtils:
             return Failure(message="Error creating project.")
         return Success(data=None)
 
-    def project_is_imported(self, projectName:str, projectPath:str) -> Success[None] | Failure:
+    def project_is_imported(self, projectName:str, projectPath:str, projectID:str | None = None) -> Success[None] | Failure:
         today = datetime.today().strftime('%Y-%m-%d')
         projectDescription = "Imported project. No available description."
         try:
@@ -627,7 +627,7 @@ class ProjectsUtils:
                     INSERT INTO projects (uuid,name,path,description,started) 
                     VALUES (?,?,?,?,?)
                     """
-                    c.execute(query, (tools.generate_uuid(), projectName, projectPath, projectDescription, today))
+                    c.execute(query, (projectID or tools.generate_uuid(), projectName, projectPath, projectDescription, today))
                     conn.commit()
         except Exception:
             tools.log_traceback()

@@ -194,31 +194,11 @@ def import_project(directory):
     "Import directory as project to fresfolio."
     if not is_app_initialized():
         exit()
-    from fresfolio.utils.classes import ProjectsUtils
-    if directory == '.':
-        projectPath = Path.cwd()
-    else:
-        if not Path(directory).is_dir():
-            exit(f"'{directory}' is not a directory.")
-        projectPath = Path(directory).resolve()
-    projectName = projectPath.name
-    if " " in projectName:
-        print("Whitespaces are not allowed in project names.")
-        print(f"Cannot import directory '{projectName}'.")
-        exit()
-    if not projectPath.joinpath("project.db").exists():
-        print(f"Project database 'project.db' not found in directory '{projectName}'.")
-        print(f"Cannot import directory '{projectName}'.")
-        exit()
-    PUTL = ProjectsUtils()
-    if PUTL.project_exists(projectName):
-        print(f"Project name '{projectName}' already exists.")
-        print("Rename directory and try again.")
-        exit()
-    if not PUTL.project_is_imported(projectName, str(projectPath)):
-        print(f"Cannot import project {projectName}.")
-        exit()
-    print("Project has been imported.")
+    from fresfolio.utils.project_transfer import ProjectTransferUtils
+    result = ProjectTransferUtils().project_directory_is_imported(directory)
+    if not result.ok:
+        exit(result.message)
+    print(result.message)
 
 if __name__ == '__main__':
     frescli()

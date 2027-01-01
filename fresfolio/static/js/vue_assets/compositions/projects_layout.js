@@ -1,9 +1,11 @@
 const { defineComponent } = Vue;
 
 import ProjectLayout from '/static/js/vue_assets/compositions/project_layout.js';
+import DirectoryPicker from '/static/js/vue_assets/components/directory_picker.js';
 const ProjectsLayout = defineComponent({
     components: {
-        ProjectLayout
+        ProjectLayout,
+        DirectoryPicker
     },
     props: ['projectIdLoad', 'projectNameLoad'],
     data () {
@@ -19,7 +21,9 @@ const ProjectsLayout = defineComponent({
             showSetProjectDescriptionDialogFlag: false,
             showSetProjectNameDialogFlag: false,
             newProjectName: "",
-            newProjectDescription: ""
+            newProjectDescription: "",
+            showImportProjectDialog: false,
+            isImportingProject: false
         }
     },
     computed: {
@@ -238,6 +242,45 @@ const ProjectsLayout = defineComponent({
             }
 
         },
+        async importProject(path) {
+            this.isImportingProject = true;
+            try {
+                const response = await fetch("/api/import-project", {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                    },
+                    body: JSON.stringify({"path": path})
+                });
+
+                if (response.ok) {
+                    const data = await response.json();
+                    this.showImportProjectDialog = false;
+                    this.$q.notify({
+                        message: data['message'],
+                        color: 'green',
+                        position: "top-right"
+                    })
+                    this.getProjects();
+                } else {
+                    const responseText = await response.text();
+                    this.$q.notify({
+                        message: responseText,
+                        color: 'negative',
+                        position: "top-right"
+                    })
+                }
+            } catch (error) {
+                console.error(error);
+                this.$q.notify({
+                    message: "Something went wrong",
+                    color: 'negative',
+                    position: "top-right"
+                })
+            } finally {
+                this.isImportingProject = false;
+            }
+        },
         toggleTheme() {
             this.$q.dark.toggle()
             localStorage.setItem('darkMode', this.$q.dark.isActive)
@@ -296,6 +339,16 @@ const ProjectsLayout = defineComponent({
                 </q-input>
 
                 <q-btn color="primary" class='q-ml-md' @click="showCreateProjectDialog=true">Create project</q-btn>
+
+                <q-btn flat round color="primary" class="q-ml-sm" icon="more_vert" aria-label="More options">
+                    <q-menu :offset="[0, 10]">
+                        <q-list style="min-width: 180px; background-color: var(--q-primary); color: white;">
+                            <q-item clickable v-close-popup @click="showImportProjectDialog=true">
+                                <q-item-section>Import project</q-item-section>
+                            </q-item>
+                        </q-list>
+                    </q-menu>
+                </q-btn>
             </div>
 
             <Transition name="fade">
@@ -491,6 +544,18 @@ const ProjectsLayout = defineComponent({
                 </q-card>
             </q-dialog>
             <!-- SET PROJECT NAME DIALOG END -->
+
+
+            <!-- IMPORT PROJECT DIALOG START -->
+            <directory-picker
+                v-model="showImportProjectDialog"
+                title="Select the project to import"
+                confirm-label="Import"
+                require-project
+                :loading="isImportingProject"
+                @select="importProject"
+            />
+            <!-- IMPORT PROJECT DIALOG END -->
 
         </q-page>
     </q-page-container>
